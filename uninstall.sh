@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+GAME_HOME="${ANNO1404_HOME:-$HOME/Games/Anno1404}"
+REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+die() { printf '\033[1;31mERROR:\033[0m %s\n' "$*" >&2; exit 1; }
+info() { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
+confirm() {
+    local answer
+    printf '%s [y/N] ' "$*"
+    read -r answer
+    [[ $answer == "y" || $answer == "Y" || $answer == "j" || $answer == "J" ]]
+}
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --home) [[ $# -ge 2 ]] || die "--home requires a path"; GAME_HOME="$2"; shift 2 ;;
+        *) die "unknown option: $1 (supported: --home PATH)" ;;
+    esac
+done
+
+[[ $EUID -eq 0 ]] && die "do not run this script as root"
+
+info "Removing menu entries"
+rm -f "$HOME/.local/share/applications/anno1404.desktop" \
+      "$HOME/.local/share/applications/anno1404-venice.desktop"
+
+if [[ -d "$GAME_HOME" ]]; then
+    if [[ "$GAME_HOME" == "$HOME" || "$GAME_HOME" == "/" ]]; then
+        die "refusing to delete '$GAME_HOME' - it does not look like a dedicated Anno 1404 directory"
+    fi
+    if [[ ! -d "$GAME_HOME/prefix" && ! -f "$GAME_HOME/install-state.env" ]]; then
+        die "refusing to delete '$GAME_HOME' - no prefix/ and no install-state.env found (not an Anno 1404 install? use ANNO1404_HOME/--home to point at the right directory)"
+    fi
+    if confirm "Delete game, Wine prefix and saves under '$GAME_HOME'?"; then
+        rm -rf "$GAME_HOME"
+        printf '  removed %s\n' "$GAME_HOME"
+    else
+        printf '  kept %s (saves live in ~/Documents/Anno 1404* if you want to back them up)\n' "$GAME_HOME"
+    fi
+else
+    printf '  no game directory at %s (was it installed with --home/ANNO1404_HOME elsewhere?)\n' "$GAME_HOME"
+fi
+
+for f in "$REPO_DIR/start-anno1404.sh" "$REPO_DIR/start-anno1404-venice.sh"; do
+    if [[ -f $f ]]; then
+        rm -f "$f"
+        printf '  removed %s\n' "$f"
+    fi
+done
+
+info "Uninstall finished (vendored patches in $REPO_DIR/patches were kept)"

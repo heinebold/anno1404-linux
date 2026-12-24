@@ -1,0 +1,399 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+GAME_HOME="${ANNO1404_HOME:-$HOME/Games/Anno1404}"
+DVD="${ANNO1404_DVD:-}"
+SKIP_PACKAGES=0
+FORCE_PATCHES=0
+
+die()  { printf '\033[1;31mERROR:\033[0m %s\n' "$*" >&2; exit 1; }
+info() { printf '\n\033[1;34m==>\033[0m %s\n' "$*"; }
+warn() { printf '\033[1;33mWARN:\033[0m %s\n' "$*" >&2; }
+pause_() { printf '%s' "$*"; read -r || true; }
+confirm_() {
+    local answer
+    read -r -p "$1 [y/N] " answer
+    [[ $answer == [yYjJ]* ]]
+}
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --dvd) [[ $# -ge 2 ]] || die "--dvd requires a path"; DVD="$2"; shift 2 ;;
+        --home) [[ $# -ge 2 ]] || die "--home requires a path"; GAME_HOME="$2"; shift 2 ;;
+        --skip-packages) SKIP_PACKAGES=1; shift ;;
+        --force-patches) FORCE_PATCHES=1; shift ;;
+        *) die "unknown option: $1 (supported: --dvd PATH, --home PATH, --skip-packages, --force-patches)" ;;
+    esac
+done
+
+PREFIX="${ANNO1404_PREFIX:-$GAME_HOME/prefix}"
+STATE_FILE="$GAME_HOME/install-state.env"
+GAME_DIR="${ANNO1404_GAME_DIR:-}"
+export WINEPREFIX="$PREFIX"
+export WINEDEBUG=-all
+export WINEDLLOVERRIDES="mscoree,mshtml="
+
+[[ $EUID -eq 0 ]] && die "do not run this script as root; only the apt commands use sudo"
+
+preflight() {
+    info "Preflight checks"
+
+    if [[ -r /etc/os-release ]]; then
+        . /etc/os-release
+        case " ${ID_LIKE:-} ${ID:-} " in
+            *" ubuntu "*|*" debian "*) : ;;
+            *) warn "untested distribution '${PRETTY_NAME:-unknown}' (script targets Ubuntu/Debian apt)" ;;
+        esac
+    fi
+
+    if [[ -z ${DISPLAY:-} && -z ${WAYLAND_DISPLAY:-} ]]; then
+        die "no display server found (DISPLAY/WAYLAND_DISPLAY unset); the InstallShield wizard and Wine need a graphical session"
+    fi
+
+    command -v sudo >/dev/null 2>&1 || die "sudo not found; needed to install packages"
+
+    local avail_kb df_target
+    df_target="$GAME_HOME"
+    while [[ ! -d "$df_target" && "$df_target" != "/" ]]; do
+        df_target="$(dirname "$df_target")"
+    done
+    avail_kb=$(df -Pk "$df_target" | awk 'NR==2 {print $4}')
+    if (( avail_kb < 12 * 1024 * 1024 )); then
+        die "less than 12 GB free near '$df_target' (game ~6 GB + Wine prefix + patch working data)"
+    fi
+    printf '  Free space near %s: %s GB\n' "$df_target" "$(( avail_kb / 1024 / 1024 ))"
+}
+
+ensure_packages() {
+    info "Checking host packages (wine, winetricks, cabextract, icoutils)"
+    if (( SKIP_PACKAGES )); then
+        warn "skipping package installation (--skip-packages)"
+    else
+        local missing=() need_wine32=0
+        for cmd in wine winetricks cabextract wrestool icotool; do
+            command -v "$cmd" >/dev/null 2>&1 || missing+=("$cmd")
+        done
+        if command -v wine >/dev/null 2>&1; then
+            if ! dpkg-query -s wine32:i386 >/dev/null 2>&1; then
+                need_wine32=1
+            fi
+        fi
+        if ! dpkg --print-foreign-architectures 2>/dev/null | grep -q '^i386$'; then
+            sudo dpkg --add-architecture i386
+            sudo apt-get update
+        fi
+        if (( ${#missing[@]} > 0 || need_wine32 )); then
+            sudo apt-get install -y wine wine32:i386 winetricks cabextract icoutils
+        else
+            printf '  all packages already installed\n'
+        fi
+    fi
+    command -v wine >/dev/null 2>&1 || die "wine is not available; install it or drop --skip-packages"
+}
+
+is_installed() {
+    [[ -n ${GAME_DIR:-} && -f "$GAME_DIR/Anno4.exe" ]]
+}
+
+load_state() {
+    STATE_GAME_DIR=""
+    PATCHED=0
+    [[ -f $STATE_FILE ]] || return 0
+    STATE_GAME_DIR="$(sed -n 's/^GAME_DIR=//p' "$STATE_FILE" | tail -n 1)"
+    PATCHED="$(sed -n 's/^PATCHED=//p' "$STATE_FILE" | tail -n 1)"
+    PATCHED="${PATCHED:-0}"
+    if [[ -z ${GAME_DIR:-} ]]; then
+        GAME_DIR="$STATE_GAME_DIR"
+    fi
+}
+
+write_state() {
+    mkdir -p "$GAME_HOME"
+    printf 'GAME_DIR=%s\nPATCHED=%s\n' "$GAME_DIR" "${PATCHED:-0}" > "$STATE_FILE"
+}
+
+find_dvd() {
+    if [[ -n $DVD ]]; then
+        :
+    else
+        local candidates=() c
+        shopt -s nullglob
+        candidates=(
+            "/media/$USER/"Anno*1404*
+            /media/*/Anno*1404*
+            "/run/media/$USER/"Anno*1404*
+        )
+        shopt -u nullglob
+        for c in "${candidates[@]}"; do
+            if [[ -f "$c/setup.exe" && -f "$c/data2.cab" ]]; then
+                DVD="$c"
+                break
+            fi
+        done
+    fi
+    [[ -n $DVD ]] || die "ANNO 1404 DVD not found; insert it and retry, or pass --dvd /path/to/disc"
+    [[ -f "$DVD/setup.exe" && -f "$DVD/data2.cab" ]] || die "'$DVD' does not look like the ANNO 1404 Königsedition DVD (setup.exe/data2.cab missing)"
+    printf '  DVD: %s\n' "$DVD"
+}
+
+init_prefix() {
+    info "Preparing Wine prefix at $PREFIX (Windows 7 profile)"
+    mkdir -p "$GAME_HOME"
+    if [[ ! -d "$PREFIX" ]]; then
+        wineboot -i
+    fi
+    if ! wine reg add 'HKLM\Software\Wine' /v Version /t REG_SZ /d win7 /f >/dev/null 2>&1; then
+        warn "could not set Windows version via reg; continuing with prefix default"
+    fi
+    ln -sfn "$DVD" "$PREFIX/dosdevices/d::"
+    printf '  DVD mapped as drive D: for the installer\n'
+}
+
+install_prereqs() {
+    if [[ -f "$DVD/support/vcredist_x86.exe" ]]; then
+        info "Installing Visual C++ runtime from the DVD"
+        wine "$DVD/support/vcredist_x86.exe" /Q || warn "vcredist reported an error; continuing (usually harmless under Wine)"
+    fi
+    if [[ -f "$DVD/support/DirectX/DXSETUP.exe" ]]; then
+        info "Installing DirectX runtime from the DVD"
+        wine "$DVD/support/DirectX/DXSETUP.exe" /silent || warn "DXSETUP reported an error; checking whether d3dx9 landed anyway"
+    fi
+    if ! ls "$PREFIX/drive_c/windows/syswow64/"d3dx9_*.dll >/dev/null 2>&1 \
+       && ! ls "$PREFIX/drive_c/windows/system32/"d3dx9_*.dll >/dev/null 2>&1; then
+        warn "no d3dx9_*.dll found in the prefix; falling back to winetricks (needs network)"
+        winetricks -q d3dx9 || warn "winetricks d3dx9 failed; the game may miss d3dx9 DLLs"
+    else
+        printf '  d3dx9 runtime present\n'
+    fi
+}
+
+find_game_dir() {
+    local exes=() found
+    shopt -s nullglob
+    exes=(
+        "$PREFIX/drive_c/Program Files (x86)/Ubisoft/Related Designs/"*/Anno4.exe
+        "$PREFIX/drive_c/Program Files/Ubisoft/Related Designs/"*/Anno4.exe
+        "$PREFIX/drive_c/Program Files (x86)/"*/Related\ Designs/*/Anno4.exe
+    )
+    shopt -u nullglob
+    if (( ${#exes[@]} > 1 )); then
+        mapfile -t exes < <(printf '%s\n' "${exes[@]}" | sort -u)
+    fi
+    if (( ${#exes[@]} == 0 )); then
+        found="$(find "$PREFIX/drive_c" -maxdepth 7 -type f -name Anno4.exe 2>/dev/null | head -n 1)"
+        [[ -n $found ]] && exes+=("$found")
+    fi
+    (( ${#exes[@]} == 0 )) && return 1
+    GAME_DIR="$(dirname "${exes[0]}")"
+    if (( ${#exes[@]} > 1 )); then
+        warn "multiple Anno4.exe found; using '$GAME_DIR'"
+    fi
+    return 0
+}
+
+run_installer() {
+    info "Launching the ANNO 1404 Königsedition installer (German InstallShield wizard)"
+    pause_ "A setup wizard will open in its own window (the setup.exe bootstrapper may return immediately - that is normal). Install with the defaults (or your preferred path on drive C:). Press Enter to start... "
+    if ! ( cd "$DVD" && wine setup.exe ); then
+        warn "setup.exe exited non-zero; checking whether the game actually installed"
+    fi
+
+    if ! find_game_dir; then
+        info "The InstallShield wizard is still running in its own window (setup.exe only bootstraps it)"
+        pause_ "Complete the wizard all the way to its final page, then press Enter here to continue... "
+        if ! find_game_dir; then
+            die "Anno4.exe not found in the prefix. If you installed to a non-default location, re-run with ANNO1404_GAME_DIR=/path/to/game"
+        fi
+    fi
+    [[ -f "$GAME_DIR/Anno4.exe" ]] || die "Anno4.exe not found at '$GAME_DIR'"
+    PATCHED=0
+    write_state
+    printf '  Game installed in: %s\n' "$GAME_DIR"
+}
+
+ensure_game() {
+    if is_installed; then
+        [[ $STATE_GAME_DIR == "$GAME_DIR" ]] || PATCHED=0
+        write_state
+        info "Existing installation detected at '$GAME_DIR' - skipping DVD and installer steps"
+        return
+    fi
+    GAME_DIR="${ANNO1404_GAME_DIR:-}"
+    if [[ -n $GAME_DIR ]]; then
+        if [[ -f "$GAME_DIR/Anno4.exe" ]]; then
+            [[ $STATE_GAME_DIR == "$GAME_DIR" ]] || PATCHED=0
+            write_state
+            info "Using game directory from ANNO1404_GAME_DIR: '$GAME_DIR'"
+            return
+        fi
+        die "ANNO1404_GAME_DIR='$GAME_DIR' does not contain Anno4.exe"
+    fi
+    if [[ -d $PREFIX ]] && find_game_dir; then
+        [[ $STATE_GAME_DIR == "$GAME_DIR" ]] || PATCHED=0
+        write_state
+        info "Found a completed install from a previous run at '$GAME_DIR' - skipping the installer"
+        return
+    fi
+    find_dvd
+    init_prefix
+    install_prereqs
+    run_installer
+}
+
+apply_patches() {
+    if [[ ${PATCHED:-0} == 1 && $FORCE_PATCHES -eq 0 ]]; then
+        info "Patches already applied - skipping (use --force-patches to redo)"
+        return
+    fi
+    info "Verifying vendored patch files"
+    ( cd "$REPO_DIR/patches" && sha256sum -c SHA256SUMS ) || die "patch checksum mismatch - re-download via scripts/vendor-patches.sh"
+
+    info "Applying the official patch (opens a short wizard; just click through)"
+    pause_ "Patch 3.1 (Koenigsedition) - the only official patch for the Gold Edition; it updates the base game AND Venice and removes the Tages copy protection. Press Enter to start... "
+    local wizard_exit=0
+    ( cd "$REPO_DIR/patches" && wine ./anno1404_goldedition_3.1.exe ) || wizard_exit=1
+    pause_ "If the patch wizard window is still open, let it finish and close, then press Enter... "
+    if [[ $wizard_exit -ne 0 ]]; then
+        warn "the patch wizard exited with an error - Tages is still active. Re-run ./install.sh to retry."
+        PATCHED=0
+        write_state
+        return
+    fi
+    if ! confirm_ "Did the patch wizard complete successfully (an 'already installed' notice also counts)?"; then
+        warn "patch 3.1 not confirmed - Tages may still be active. Re-run ./install.sh to retry."
+        PATCHED=0
+        write_state
+        return
+    fi
+
+    PATCHED=1
+    write_state
+    printf '  After this patch no DVD and no activation is needed to play.\n'
+}
+
+apply_laa() {
+    info "Setting Large Address Aware flag on Anno4.exe (4 GB RAM stability fix)"
+    if python3 "$REPO_DIR/scripts/laa-patch.py" "$GAME_DIR/Anno4.exe"; then
+        LAA_OK=1
+    else
+        warn "LAA patch failed; the game still runs, just with a 2 GB memory ceiling"
+    fi
+}
+
+venice_args() {
+    local found=0 lnk
+    shopt -s nullglob nocaseglob
+    for lnk in "$PREFIX/drive_c/users/"*"/Start Menu/Programs/"*.lnk "$PREFIX/drive_c/users/"*"/Start Menu/Programs/"*/*.lnk; do
+        if { strings "$lnk" 2>/dev/null; strings -el "$lnk" 2>/dev/null; } | grep -qi 'addon'; then
+            found=1
+            break
+        fi
+    done
+    shopt -u nullglob nocaseglob
+    if (( ! found )); then
+        warn "could not confirm the Venice launch parameter from Start Menu shortcuts; using '-addon'"
+    fi
+    printf '%s' "-addon"
+}
+
+extract_icon() {
+    local icon_dir="$GAME_HOME/icons" png
+    mkdir -p "$icon_dir"
+    wrestool -x -t14 -o "$icon_dir" "$GAME_DIR/Anno4.exe" 2>/dev/null || return 1
+    icotool -x -o "$icon_dir" "$icon_dir"/*.ico 2>/dev/null || true
+    png="$(find "$icon_dir" -name '*.png' -printf '%s %p\n' 2>/dev/null | sort -rn | head -n 1 | cut -d' ' -f2-)"
+    [[ -n $png ]] || return 1
+    printf '%s' "$png"
+}
+
+gen_launcher() {
+    local file="$1" args="$2"
+    cat > "$file" <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+PREFIX="$PREFIX"
+GAME_DIR="$GAME_DIR"
+ARGS="$args"
+export WINEPREFIX="\$PREFIX" WINEDEBUG=-all
+export WINEDLLOVERRIDES="mscoree,mshtml=d"
+shopt -s nullglob
+for ini in "\$PREFIX/drive_c/users/"*"/AppData/Roaming/Ubisoft/Anno1404/Config/Engine.ini" "\$PREFIX/drive_c/users/"*"/AppData/Roaming/Ubisoft/Anno1404Addon/Config/Engine.ini"; do
+    if [[ -f "\$ini" ]]; then
+        sed -i -E 's#<DirectXVersion>[^<]*</DirectXVersion>#<DirectXVersion>9</DirectXVersion>#' "\$ini"
+    fi
+done
+shopt -u nullglob
+cd "\$GAME_DIR"
+exec wine Anno4.exe \$ARGS
+EOF
+    chmod +x "$file"
+}
+
+create_launchers() {
+    info "Creating launchers and menu entries"
+    local vargs icon
+    vargs="$(venice_args)"
+
+    gen_launcher "$REPO_DIR/start-anno1404.sh" ""
+    gen_launcher "$REPO_DIR/start-anno1404-venice.sh" "$vargs"
+    printf '  Launchers: %s/start-anno1404.sh, %s/start-anno1404-venice.sh\n' "$REPO_DIR" "$REPO_DIR"
+
+    icon="$(extract_icon || true)"
+    [[ -n $icon ]] || icon=applications-games
+
+    mkdir -p "$HOME/.local/share/applications"
+    cat > "$HOME/.local/share/applications/anno1404.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=ANNO 1404
+Comment=Anno 1404 Königsedition (Wine)
+Exec="$REPO_DIR/start-anno1404.sh"
+Icon=$icon
+Categories=Game;StrategyGame;
+EOF
+    cat > "$HOME/.local/share/applications/anno1404-venice.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=ANNO 1404 Venice
+Comment=Anno 1404 Königsedition - Venice add-on (Wine)
+Exec="$REPO_DIR/start-anno1404-venice.sh"
+Icon=$icon
+Categories=Game;StrategyGame;
+EOF
+    printf '  Menu entries created (~/.local/share/applications/anno1404*.desktop)\n'
+}
+
+summary() {
+    info "Done"
+    cat <<EOF
+  Game:        $GAME_DIR
+  Wine prefix: $PREFIX
+EOF
+    if [[ ${PATCHED:-0} == 1 ]]; then
+        printf '  Patches:     Koenigsedition 3.1 applied -> Tages DRM removed (no DVD, no activation)\n'
+    else
+        printf '  Patches:     NOT completed - Tages DRM still active! Re-run ./install.sh to retry\n'
+    fi
+    if [[ ${LAA_OK:-0} == 1 ]]; then
+        printf '  LAA:         enabled on Anno4.exe (4 GB address space)\n'
+    else
+        printf '  LAA:         NOT set - game runs with a 2 GB memory ceiling\n'
+    fi
+    cat <<EOF
+  Saves:       ~/Documents/Anno 1404*/Savegames
+  Config:      in-prefix %APPDATA%/Ubisoft/Anno1404* (DirectXVersion forced to 9 on every launch)
+
+  First launch: run ./start-anno1404.sh (or the KDE menu entry) once.
+  Expect a black screen for a few seconds while the shader cache builds.
+EOF
+}
+
+preflight
+ensure_packages
+load_state
+ensure_game
+apply_patches
+apply_laa
+create_launchers
+summary
