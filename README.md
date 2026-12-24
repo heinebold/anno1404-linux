@@ -58,15 +58,14 @@ that Tages is still active and patching is retried on the next run
    - `./start-anno1404-venice.sh` - Venice add-on (`Anno4.exe -addon`)
    - KDE/GNOME menu entries (icons extracted from the game exe)
 
-The launchers force DirectX 9 by rewriting `DirectXVersion=9` into the
-game's `Engine.ini` (both configs) on every start, once the file exists -
-the first launch uses the engine's auto-detect (it may pick DX10, which
-also works) and creates the config, from the second launch on the game
-runs forced DX9 via WineD3D (the reliable path, especially on Intel Arc
-iGPUs). Note: the engine probes DX10 at startup, so do NOT disable
-Wine's `d3d10*`/`d3d11` DLLs for this game (`WINEDLLOVERRIDES` with
-`=d`) - the probe hard-crashes and the crash reporter floods the
-terminal with "Excluding module" lines.
+The launchers do **not** modify the game's `Engine.ini` - the game runs
+in the engine's auto-detect mode, which picks DX10 on the tested Intel
+Arc iGPU (TUXEDO OS 24.04, Wine 9) and ran stably there. Do NOT force
+DirectX 9 there by hand: DX9 via WineD3D stalls the renderer at the
+start of a game (see Troubleshooting). Note: the engine probes DX10 at
+startup, so do NOT disable Wine's `d3d10*`/`d3d11` DLLs for this game
+(`WINEDLLOVERRIDES` with `=d`) - the probe hard-crashes and the crash
+reporter floods the terminal with "Excluding module" lines.
 
 Environment overrides honored by `install.sh` / `uninstall.sh`:
 
@@ -125,10 +124,25 @@ confirmation; pass `--home PATH` if you installed elsewhere). Back up
   `WINEPREFIX=~/Games/Anno1404/prefix wine Anno4.exe`.
 - **Black screen for a few seconds on first launch**: shader compilation.
   Give it 10-30 seconds.
-- **Bad performance on the Intel Arc iGPU**: try DXVK - drop DXVK's 32-bit
-  `d3d9.dll` into the game directory (not `syswow64`), or run via Lutris with
-  DXVK enabled. DX9 through WineD3D is the default here because it needs zero
-  extra downloads.
+- **Game freezes at the end of the loading screen or when clicking
+  "Segel setzen", while the soundtrack keeps playing**: the renderer
+  stalled - on Intel Arc iGPUs this is forced DirectX 9 via WineD3D
+  (engine and audio keep running, graphics do not). The launchers leave
+  `DirectXVersion` alone for exactly this reason. If your `Engine.ini`
+  (in-prefix `%APPDATA%/Ubisoft/Anno1404*/Config/`) contains
+  `DirectXVersion=9` - hand-edited, or leftover from an older version of
+  these launchers - delete the in-prefix `Ubisoft/Anno1404*` directories
+  to reset the config; the shader cache rebuilds on the next launch and
+  savegames are not affected.
+- **Bad performance, or rendering glitches such as invisible water (a
+  DX10-mode issue reported by others)**: try DXVK, which routes
+  Direct3D through Vulkan. It needs the 32-bit Vulkan userspace first
+  (`sudo apt install libvulkan1:i386 mesa-vulkan-drivers:i386`), then
+  drop DXVK's 32-bit DLLs (at least `d3d9.dll`; the tarball also ships
+  DX10/11 components) into the game directory - not `syswow64` - and
+  remove the files to revert. Untested in this repo's setup: one
+  attempt without the i386 packages black-screened (audio, no picture).
+  Default here is WineD3D auto-detect, which worked out of the box.
 - **Crash at startup referencing d3dx9_*.dll**: run
   `WINEPREFIX=~/Games/Anno1404/prefix winetricks d3dx9` (needs network).
 - **Multiplayer**: Ubisoft's online service is dead (shut down 2021). LAN and
