@@ -317,13 +317,6 @@ GAME_DIR="$GAME_DIR"
 ARGS="$args"
 export WINEPREFIX="\$PREFIX" WINEDEBUG=-all
 export WINEDLLOVERRIDES="mscoree,mshtml=d"
-shopt -s nullglob
-for ini in "\$PREFIX/drive_c/users/"*"/AppData/Roaming/Ubisoft/Anno1404/Config/Engine.ini" "\$PREFIX/drive_c/users/"*"/AppData/Roaming/Ubisoft/Anno1404Addon/Config/Engine.ini"; do
-    if [[ -f "\$ini" ]]; then
-        sed -i -E 's#<DirectXVersion>[^<]*</DirectXVersion>#<DirectXVersion>9</DirectXVersion>#' "\$ini"
-    fi
-done
-shopt -u nullglob
 cd "\$GAME_DIR"
 exec wine Anno4.exe \$ARGS
 EOF
@@ -382,7 +375,7 @@ EOF
     fi
     cat <<EOF
   Saves:       ~/Documents/Anno 1404*/Savegames
-  Config:      in-prefix %APPDATA%/Ubisoft/Anno1404* (DirectXVersion forced to 9 on every launch)
+  Config:      in-prefix %APPDATA%/Ubisoft/Anno1404*
 
   First launch: run ./start-anno1404.sh (or the KDE menu entry) once.
   Expect a black screen for a few seconds while the shader cache builds.
