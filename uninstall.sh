@@ -51,3 +51,4 @@ for f in "$REPO_DIR/start-anno1404.sh" "$REPO_DIR/start-anno1404-venice.sh"; do
 done
 
 info "Uninstall finished (vendored patches in $REPO_DIR/patches were kept)"
+printf '  (WineHQ packages and the WineHQ apt repository are system-wide and were left in place; remove them with apt if unwanted)\n'

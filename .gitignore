@@ -1,5 +1,6 @@
 out.txt
 run.txt
+crash*.txt
 start-anno1404.sh
 start-anno1404-venice.sh
 patches/.cookies

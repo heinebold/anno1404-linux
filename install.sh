@@ -65,31 +65,77 @@ preflight() {
     printf '  Free space near %s: %s GB\n' "$df_target" "$(( avail_kb / 1024 / 1024 ))"
 }
 
+WINEHQ_BIN="/opt/wine-stable/bin/wine"
+
+ensure_wine() {
+    if [[ -x $WINEHQ_BIN ]]; then
+        printf '  WineHQ wine already installed: %s\n' "$("$WINEHQ_BIN" --version 2>/dev/null || echo 'unknown version')"
+        return 0
+    fi
+    local suite codename
+    . /etc/os-release 2>/dev/null || true
+    case " ${ID_LIKE:-} ${ID:-} " in
+        *" ubuntu "*) suite=ubuntu ;;
+        *" debian "*) suite=debian ;;
+        *) die "cannot determine an ubuntu/debian suite for the WineHQ repository; install winehq-stable manually per https://www.winehq.org and re-run" ;;
+    esac
+    codename="${VERSION_CODENAME:-}"
+    [[ -n $codename ]] || die "could not determine the distribution codename; install winehq-stable manually per https://www.winehq.org and re-run"
+    info "Installing a current Wine from the official WineHQ repository (stock Wine 9.0 crashes this game - see README)"
+    sudo mkdir -pm755 /etc/apt/keyrings
+    if command -v wget >/dev/null 2>&1; then
+        sudo wget -q -O /etc/apt/keyrings/winehq-archive.key https://dl.winehq.org/wine-builds/winehq.key \
+            || die "failed to download the WineHQ signing key (network needed)"
+        sudo wget -q -NP /etc/apt/sources.list.d/ "https://dl.winehq.org/wine-builds/$suite/dists/$codename/winehq-$codename.sources" \
+            || die "failed to add the WineHQ apt source for '$suite $codename' (is your release supported by winehq.org?)"
+    else
+        sudo curl -fsSL -o /etc/apt/keyrings/winehq-archive.key https://dl.winehq.org/wine-builds/winehq.key \
+            || die "failed to download the WineHQ signing key (network needed)"
+        sudo curl -fsSL -o "/etc/apt/sources.list.d/winehq-$codename.sources" "https://dl.winehq.org/wine-builds/$suite/dists/$codename/winehq-$codename.sources" \
+            || die "failed to add the WineHQ apt source for '$suite $codename' (is your release supported by winehq.org?)"
+    fi
+    sudo apt-get update || die "apt update failed after adding the WineHQ repository"
+    sudo apt-get install -y --install-recommends winehq-stable || die "winehq-stable installation failed"
+    [[ -x $WINEHQ_BIN ]] || die "winehq-stable installed but $WINEHQ_BIN not found - unexpected, please report"
+}
+
+resolve_wine() {
+    if [[ -x $WINEHQ_BIN ]]; then
+        WINE_BIN="$WINEHQ_BIN"
+    else
+        WINE_BIN="$(command -v wine 2>/dev/null || true)"
+        [[ -n $WINE_BIN ]] || die "wine is not available; install winehq-stable (recommended, see README) or drop --skip-packages"
+    fi
+    export WINE="$WINE_BIN"
+    WINE_VERSION="$("$WINE_BIN" --version 2>/dev/null || echo 'unknown version')"
+    case $WINE_VERSION in
+        wine-9.*|wine-8.*|wine-7.*|wine-6.*)
+            warn "Wine '$WINE_VERSION' is affected by a known heap bug that crashes Anno 1404 under high graphics load (see README: 'Why WineHQ wine')" ;;
+    esac
+    printf '  Using Wine: %s (%s)\n' "$WINE_VERSION" "$WINE_BIN"
+}
+
 ensure_packages() {
-    info "Checking host packages (wine, winetricks, cabextract, icoutils)"
+    info "Checking host packages (WineHQ wine, winetricks, cabextract, icoutils)"
     if (( SKIP_PACKAGES )); then
         warn "skipping package installation (--skip-packages)"
     else
-        local missing=() need_wine32=0
-        for cmd in wine winetricks cabextract wrestool icotool; do
+        local missing=()
+        for cmd in winetricks cabextract wrestool icotool; do
             command -v "$cmd" >/dev/null 2>&1 || missing+=("$cmd")
         done
-        if command -v wine >/dev/null 2>&1; then
-            if ! dpkg-query -s wine32:i386 >/dev/null 2>&1; then
-                need_wine32=1
-            fi
-        fi
         if ! dpkg --print-foreign-architectures 2>/dev/null | grep -q '^i386$'; then
             sudo dpkg --add-architecture i386
             sudo apt-get update
         fi
-        if (( ${#missing[@]} > 0 || need_wine32 )); then
-            sudo apt-get install -y wine wine32:i386 winetricks cabextract icoutils
+        ensure_wine
+        if (( ${#missing[@]} > 0 )); then
+            sudo apt-get install -y "${missing[@]}" || die "failed to install: ${missing[*]}"
         else
-            printf '  all packages already installed\n'
+            printf '  helper packages already installed\n'
         fi
     fi
-    command -v wine >/dev/null 2>&1 || die "wine is not available; install it or drop --skip-packages"
+    resolve_wine
 }
 
 is_installed() {
@@ -141,9 +187,9 @@ init_prefix() {
     info "Preparing Wine prefix at $PREFIX (Windows 7 profile)"
     mkdir -p "$GAME_HOME"
     if [[ ! -d "$PREFIX" ]]; then
-        wineboot -i
+        "$WINE_BIN" wineboot -i
     fi
-    if ! wine reg add 'HKLM\Software\Wine' /v Version /t REG_SZ /d win7 /f >/dev/null 2>&1; then
+    if ! "$WINE_BIN" reg add 'HKLM\Software\Wine' /v Version /t REG_SZ /d win7 /f >/dev/null 2>&1; then
         warn "could not set Windows version via reg; continuing with prefix default"
     fi
     ln -sfn "$DVD" "$PREFIX/dosdevices/d::"
@@ -153,11 +199,11 @@ init_prefix() {
 install_prereqs() {
     if [[ -f "$DVD/support/vcredist_x86.exe" ]]; then
         info "Installing Visual C++ runtime from the DVD"
-        wine "$DVD/support/vcredist_x86.exe" /Q || warn "vcredist reported an error; continuing (usually harmless under Wine)"
+        "$WINE_BIN" "$DVD/support/vcredist_x86.exe" /Q || warn "vcredist reported an error; continuing (usually harmless under Wine)"
     fi
     if [[ -f "$DVD/support/DirectX/DXSETUP.exe" ]]; then
         info "Installing DirectX runtime from the DVD"
-        wine "$DVD/support/DirectX/DXSETUP.exe" /silent || warn "DXSETUP reported an error; checking whether d3dx9 landed anyway"
+        "$WINE_BIN" "$DVD/support/DirectX/DXSETUP.exe" /silent || warn "DXSETUP reported an error; checking whether d3dx9 landed anyway"
     fi
     if ! ls "$PREFIX/drive_c/windows/syswow64/"d3dx9_*.dll >/dev/null 2>&1 \
        && ! ls "$PREFIX/drive_c/windows/system32/"d3dx9_*.dll >/dev/null 2>&1; then
@@ -195,7 +241,7 @@ find_game_dir() {
 run_installer() {
     info "Launching the ANNO 1404 Königsedition installer (German InstallShield wizard)"
     pause_ "A setup wizard will open in its own window (the setup.exe bootstrapper may return immediately - that is normal). Install with the defaults (or your preferred path on drive C:). Press Enter to start... "
-    if ! ( cd "$DVD" && wine setup.exe ); then
+    if ! ( cd "$DVD" && "$WINE_BIN" setup.exe ); then
         warn "setup.exe exited non-zero; checking whether the game actually installed"
     fi
 
@@ -252,7 +298,7 @@ apply_patches() {
     info "Applying the official patch (opens a short wizard; just click through)"
     pause_ "Patch 3.1 (Koenigsedition) - the only official patch for the Gold Edition; it updates the base game AND Venice and removes the Tages copy protection. Press Enter to start... "
     local wizard_exit=0
-    ( cd "$REPO_DIR/patches" && wine ./anno1404_goldedition_3.1.exe ) || wizard_exit=1
+    ( cd "$REPO_DIR/patches" && "$WINE_BIN" ./anno1404_goldedition_3.1.exe ) || wizard_exit=1
     pause_ "If the patch wizard window is still open, let it finish and close, then press Enter... "
     if [[ $wizard_exit -ne 0 ]]; then
         warn "the patch wizard exited with an error - Tages is still active. Re-run ./install.sh to retry."
@@ -317,8 +363,10 @@ GAME_DIR="$GAME_DIR"
 ARGS="$args"
 export WINEPREFIX="\$PREFIX" WINEDEBUG=-all
 export WINEDLLOVERRIDES="mscoree,mshtml=d"
+WINE_BIN="/opt/wine-stable/bin/wine"
+[[ -x "\$WINE_BIN" ]] || WINE_BIN="\$(command -v wine)"
 cd "\$GAME_DIR"
-exec wine Anno4.exe \$ARGS
+exec "\$WINE_BIN" Anno4.exe \$ARGS
 EOF
     chmod +x "$file"
 }
@@ -362,6 +410,7 @@ summary() {
     cat <<EOF
   Game:        $GAME_DIR
   Wine prefix: $PREFIX
+  Wine:        ${WINE_VERSION:-unknown}
 EOF
     if [[ ${PATCHED:-0} == 1 ]]; then
         printf '  Patches:     Koenigsedition 3.1 applied -> Tages DRM removed (no DVD, no activation)\n'
