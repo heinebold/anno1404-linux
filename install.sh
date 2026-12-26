@@ -376,9 +376,15 @@ create_launchers() {
     local vargs icon
     vargs="$(venice_args)"
 
-    gen_launcher "$REPO_DIR/start-anno1404.sh" ""
-    gen_launcher "$REPO_DIR/start-anno1404-venice.sh" "$vargs"
-    printf '  Launchers: %s/start-anno1404.sh, %s/start-anno1404-venice.sh\n' "$REPO_DIR" "$REPO_DIR"
+    mkdir -p "$GAME_HOME"
+    gen_launcher "$GAME_HOME/start-anno1404.sh" ""
+    gen_launcher "$GAME_HOME/start-anno1404-venice.sh" "$vargs"
+    printf '  Launchers: %s/start-anno1404.sh, %s/start-anno1404-venice.sh\n' "$GAME_HOME" "$GAME_HOME"
+
+    if [[ "$(cd -P "$REPO_DIR" && pwd)" != "$(cd -P "$GAME_HOME" && pwd)" ]]; then
+        rm -f "$REPO_DIR/start-anno1404.sh" "$REPO_DIR/start-anno1404-venice.sh" \
+            || warn "could not remove legacy launchers in '$REPO_DIR' (continuing)"
+    fi
 
     icon="$(extract_icon || true)"
     [[ -n $icon ]] || icon=applications-games
@@ -389,7 +395,7 @@ create_launchers() {
 Type=Application
 Name=ANNO 1404
 Comment=Anno 1404 Königsedition (Wine)
-Exec="$REPO_DIR/start-anno1404.sh"
+Exec="$GAME_HOME/start-anno1404.sh"
 Icon=$icon
 Categories=Game;StrategyGame;
 EOF
@@ -398,7 +404,7 @@ EOF
 Type=Application
 Name=ANNO 1404 Venice
 Comment=Anno 1404 Königsedition - Venice add-on (Wine)
-Exec="$REPO_DIR/start-anno1404-venice.sh"
+Exec="$GAME_HOME/start-anno1404-venice.sh"
 Icon=$icon
 Categories=Game;StrategyGame;
 EOF
@@ -426,7 +432,7 @@ EOF
   Saves:       ~/Documents/Anno 1404*/Savegames
   Config:      in-prefix %APPDATA%/Ubisoft/Anno1404*
 
-  First launch: run ./start-anno1404.sh (or the KDE menu entry) once.
+  First launch: run $GAME_HOME/start-anno1404.sh (or the KDE menu entry) once.
   Expect a black screen for a few seconds while the shader cache builds.
 EOF
 }

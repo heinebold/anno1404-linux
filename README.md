@@ -56,10 +56,17 @@ that Tages is still active and patching is retried on the next run
       even when they refused, so the script does not trust the exit code
 6. Sets the Large Address Aware flag on `Anno4.exe` (4 GB RAM instead of 2 GB,
    same stability fix GOG applied to their release in 2024)
-7. Generates launchers:
-   - `./start-anno1404.sh` - base game
-   - `./start-anno1404-venice.sh` - Venice add-on (`Anno4.exe -addon`)
-   - KDE/GNOME menu entries (icons extracted from the game exe)
+7. Generates launchers in the game folder (`~/Games/Anno1404/`):
+    - `start-anno1404.sh` - base game
+    - `start-anno1404-venice.sh` - Venice add-on (`Anno4.exe -addon`)
+    - KDE/GNOME menu entries (icons extracted from the game exe)
+
+The game install is self-contained afterwards - the launchers live
+next to the Wine prefix and reference only absolute paths, so this
+repository is only needed to (re-)install, patch or update. (Older
+versions of this repo put the launchers into the repository directory;
+the next `./install.sh` run moves them to the game folder and removes
+the old copies.)
 
 The launchers do **not** modify the game's `Engine.ini` - the game runs
 in the engine's auto-detect mode, which picks DX10 on the tested Intel
@@ -112,6 +119,7 @@ Environment overrides honored by `install.sh` / `uninstall.sh`:
 |---|---|
 | Game | `~/Games/Anno1404/prefix/drive_c/Program Files (x86)/...` |
 | Wine prefix | `~/Games/Anno1404/prefix` |
+| Launchers | `~/Games/Anno1404/start-anno1404*.sh` (menu entries in `~/.local/share/applications/`) |
 | Savegames | `~/Documents/Anno 1404/Savegames`, `~/Documents/Anno 1404 Venice/Savegames` |
 | Game config | in-prefix `%APPDATA%/Ubisoft/Anno1404*` (Engine.ini) |
 | Patches | `patches/` in this repo (SHA256-verified before use) |
@@ -122,11 +130,12 @@ Environment overrides honored by `install.sh` / `uninstall.sh`:
 ./uninstall.sh
 ```
 
-Removes the menu entries, launchers, prefix and game directory (with
-confirmation; pass `--home PATH` if you installed elsewhere). Back up
-`~/Documents/Anno 1404*` first if you want to keep saves. The WineHQ
-apt repository and its packages are system-wide and stay; remove them
-with apt if you no longer need them.
+Removes the menu entries and legacy launcher scripts in this
+repository, and - with confirmation - the game directory (prefix, game
+and the launcher scripts in it). Back up `~/Documents/Anno 1404*` first
+if you want to keep saves. The WineHQ apt repository and its packages
+are system-wide and stay; remove them with apt if you no longer need
+them.
 
 ## Troubleshooting
 
