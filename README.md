@@ -3,14 +3,17 @@
 One-shot installer that gets **ANNO 1404 Königsedition** (German Gold Edition DVD:
 base game + Venice add-on) running on Ubuntu/Debian Linux via Wine.
 
-Everything needed lives in this repo - including the official Ubisoft patch
-installer (vendored in `patches/`), which removes the Tages copy protection.
+Everything needed lives in this repo except the ~230 MB official patch installer:
+it is downloaded once at install time (from the public patch mirror,
+checksum-verified) and cached in `patches/`. The patch removes the Tages
+copy protection.
 
 ## What you need
 
 - The **ANNO 1404 Königsedition DVD** in the drive (mounted under `/media/...`)
 - Ubuntu/Debian with apt (tested target: TUXEDO OS 24.04 / Ubuntu noble)
 - Internet access for apt (the installer adds the official WineHQ repository)
+  and for the one-time patch download (~230 MB)
 - ~12 GB free space in `$HOME`, sudo rights, a desktop session
 
 ## Usage
@@ -29,9 +32,9 @@ That's it. Optional flags:
 | `--force-patches` | Re-run the patch wizard even if the patch was already applied |
 
 The script is **idempotent** - if it aborts halfway (or you abort), just run it
-again; finished steps are skipped. If the patch wizard fails, the run reports
-that Tages is still active and patching is retried on the next run
-(`--force-patches` re-runs it even after success).
+again; finished steps are skipped. If the patch download or wizard fails,
+the run reports that Tages is still active and it is retried on the next
+run (`--force-patches` re-runs it even after success).
 
 ### Environment overrides
 
@@ -47,14 +50,17 @@ that Tages is still active and patching is retried on the next run
 1. Installs a **current Wine from the official WineHQ repository**
    (`winehq-stable`; the stock Ubuntu Wine 9.0 has a bug that crashes
    this game - see "Why WineHQ wine" below), plus `winetricks`,
-   `cabextract` and `icoutils`, and enables i386 multiarch (needs sudo)
+   `cabextract`, `icoutils` and `unzip`, and enables i386 multiarch
+   (needs sudo)
 2. Creates a dedicated Wine prefix at `~/Games/Anno1404/prefix`
    (Windows 7 profile) and maps the DVD as drive `D:`
 3. Installs the DirectX and Visual C++ runtimes **from the DVD** (offline)
 4. Runs the German InstallShield wizard - **you click through it once**
    (defaults are fine). The wizard opens in its own window and detaches from
    the terminal; the script notices and waits for you to finish it
-5. Applies the vendored official patch - one short wizard:
+5. Applies the official patch - downloaded once from patches-scrolls.com,
+   checksum-verified, cached in `patches/` (copying another machine's cached
+   exe there skips the download) - one short wizard:
     - `anno1404_goldedition_3.1.exe` - **Patch 3.1 der Königsedition**, the
       only official patch for the Gold Edition (the regular base-game patches
       1.2/1.3 and Venice 2.1 *refuse* GE installs with "Dieser Patch ist nicht
@@ -100,7 +106,7 @@ analysis and signatures: [TROUBLESHOOTING.md](TROUBLESHOOTING.md).
 | Launchers | `~/Games/Anno1404/start-anno1404*.sh` (menu entries in `~/.local/share/applications/`) |
 | Savegames | `~/Documents/Anno 1404/Savegames`, `~/Documents/Anno 1404 Venice/Savegames` |
 | Game config | in-prefix `%APPDATA%/Ubisoft/Anno1404*` (Engine.ini) |
-| Patches | `patches/` in this repo (SHA256-verified before use) |
+| Patch cache | `patches/` in this repo (downloaded once, gitignored; SHA256-verified before use) |
 
 ## Uninstall
 
@@ -133,11 +139,19 @@ capture, DXVK - live in [TROUBLESHOOTING.md](TROUBLESHOOTING.md).
   (delete the prefix dir first).
 - **Patch wizard says version doesn't match**: the base-game patches
   (1.2 / 1.3 / Venice 2.1) refuse to install on the Königsedition - that's
-  expected; the GE has its own patch line (3.1), which this repo ships. If
+  expected; the GE has its own patch line (3.1), which this repo
+  downloads and caches for you. If
   patch 3.1 itself refuses, a base-game patch may have modified the install
   first - delete the game directory and the state file
   (`~/Games/Anno1404/install-state.env`), re-run `./install.sh` and apply
   only 3.1.
+- **Patch download failed or checksum mismatch**: the public mirror may
+  be down or changed. Get `anno1404_goldedition_3.1.exe` from any source
+  (another machine's `patches/` dir, a backup), drop it into `patches/` in
+  this repo and re-run `./install.sh` - the checksum in
+  `patches/SHA256SUMS` is verified before use, so a good copy from
+  anywhere works. Without the patch the game still installs, but Tages
+  stays active (the DVD must stay in the drive).
 - **Game dies instantly and the terminal floods with "Excluding
   module" lines**: a startup crash - the engine's crash reporter walking
   loaded modules. To see the real error, run the game once without the
@@ -177,13 +191,16 @@ capture, DXVK - live in [TROUBLESHOOTING.md](TROUBLESHOOTING.md).
 
 ## Patch provenance
 
-The patch installer in `patches/` is the official Ubisoft/Related Designs
+The patch applied by `install.sh` is the official Ubisoft/Related Designs
 release *Patch 3.1 der Königsedition* (25.11.2010; equivalent of base game
-1.3 + Venice 2.1 for the Gold Edition, identical changelog), mirrored by
-patches-scrolls.com (downloaded and unpacked from their zip; see
-`scripts/vendor-patches.sh` for the exact procedure). SHA256 checksum is in
-`patches/SHA256SUMS` and verified by `install.sh` before use. The patch is a
-copyrighted Ubisoft binary - keep this repo for personal use.
+1.3 + Venice 2.1 for the Gold Edition, identical changelog). The repo
+deliberately does **not** ship this ~230 MB copyrighted binary: it is
+downloaded once at install time from patches-scrolls.com (the public patch
+mirror, Gold Edition section; see `scripts/vendor-patches.sh` for the
+exact procedure) and cached in `patches/`. Its SHA256 checksum is pinned
+in `patches/SHA256SUMS` and verified before use, so a copy from any other
+source (another machine's cache, a backup) works too - drop it into
+`patches/` and re-run. Keep the binary for personal use only.
 
 ## Credits / references
 

@@ -40,7 +40,7 @@ if [[ -d "$GAME_HOME" ]]; then
     repo_phys="$(cd -P "$REPO_DIR" && pwd)"
     case $repo_phys in
         "$game_phys"|"$game_phys"/*)
-            die "refusing to delete '$GAME_HOME' - it contains this repository ('$repo_phys'); deleting it would lose the vendored patches and installer. Remove the game files manually instead." ;;
+            die "refusing to delete '$GAME_HOME' - it contains this repository ('$repo_phys'); deleting it would lose the patch cache and installer. Remove the game files manually instead." ;;
     esac
     if confirm "Delete game, Wine prefix and saves under '$GAME_HOME'?"; then
         rm -rf "$GAME_HOME"
@@ -59,5 +59,5 @@ for f in "$REPO_DIR/start-anno1404.sh" "$REPO_DIR/start-anno1404-venice.sh"; do
     fi
 done
 
-info "Uninstall finished (vendored patches in $REPO_DIR/patches were kept)"
+info "Uninstall finished (patch cache in $REPO_DIR/patches was kept)"
 printf '  (WineHQ packages and the WineHQ apt repository are system-wide and were left in place; remove them with apt if unwanted)\n'

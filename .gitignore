@@ -5,3 +5,5 @@ start-anno1404.sh
 start-anno1404-venice.sh
 patches/.cookies
 patches/*.zip
+patches/*.exe
+history-with-patch.bundle

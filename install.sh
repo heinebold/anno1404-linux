@@ -116,14 +116,15 @@ resolve_wine() {
 }
 
 ensure_packages() {
-    info "Checking host packages (WineHQ wine, winetricks, cabextract, icoutils)"
+    info "Checking host packages (WineHQ wine, winetricks, cabextract, icoutils, unzip)"
     if (( SKIP_PACKAGES )); then
         warn "skipping package installation (--skip-packages)"
     else
         local missing=()
-        for cmd in winetricks cabextract wrestool icotool; do
+        for cmd in winetricks cabextract wrestool icotool unzip; do
             command -v "$cmd" >/dev/null 2>&1 || missing+=("$cmd")
         done
+        command -v curl >/dev/null 2>&1 || command -v wget >/dev/null 2>&1 || missing+=(curl)
         if ! dpkg --print-foreign-architectures 2>/dev/null | grep -q '^i386$'; then
             sudo dpkg --add-architecture i386
             sudo apt-get update
@@ -300,8 +301,26 @@ apply_patches() {
         info "Patches already applied - skipping (use --force-patches to redo)"
         return
     fi
-    info "Verifying vendored patch files"
-    ( cd "$REPO_DIR/patches" && sha256sum -c SHA256SUMS ) || die "patch checksum mismatch - re-download via scripts/vendor-patches.sh"
+    local patch_exe="$REPO_DIR/patches/anno1404_goldedition_3.1.exe"
+    if [[ ! -f "$patch_exe" ]]; then
+        info "Patch not cached - downloading it once (~230 MB from patches-scrolls.com)"
+        if ! bash "$REPO_DIR/scripts/vendor-patches.sh"; then
+            warn "patch download failed"
+            warn "continuing WITHOUT the patch: Tages DRM stays active (the DVD must stay in the drive)"
+            warn "get 'anno1404_goldedition_3.1.exe' from any source (another machine's patches/ dir, a backup), drop it into '$REPO_DIR/patches/', then re-run ./install.sh"
+            PATCHED=0
+            write_state
+            return
+        fi
+    fi
+    info "Verifying patch checksum"
+    if ! ( cd "$REPO_DIR/patches" && sha256sum -c SHA256SUMS ); then
+        warn "patch checksum mismatch - delete '$patch_exe' and re-run to re-download, or place a good copy there manually"
+        warn "continuing WITHOUT the patch: Tages DRM stays active (the DVD must stay in the drive)"
+        PATCHED=0
+        write_state
+        return
+    fi
 
     info "Applying the official patch (opens a short wizard; just click through)"
     pause_ "Patch 3.1 (Koenigsedition) - the only official patch for the Gold Edition; it updates the base game AND Venice and removes the Tages copy protection. Press Enter to start... "
