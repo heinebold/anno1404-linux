@@ -33,6 +33,15 @@ again; finished steps are skipped. If the patch wizard fails, the run reports
 that Tages is still active and patching is retried on the next run
 (`--force-patches` re-runs it even after success).
 
+### Environment overrides
+
+| Variable | Meaning |
+|---|---|
+| `ANNO1404_HOME` | Install root (same as `--home`) |
+| `ANNO1404_PREFIX` | Wine prefix location (default `$ANNO1404_HOME/prefix`) |
+| `ANNO1404_GAME_DIR` | Game directory if you installed to a non-default path |
+| `ANNO1404_DVD` | DVD mount point (same as `--dvd`) |
+
 ### What happens
 
 1. Installs a **current Wine from the official WineHQ repository**
@@ -63,55 +72,24 @@ that Tages is still active and patching is retried on the next run
 
 The game install is self-contained afterwards - the launchers live
 next to the Wine prefix and reference only absolute paths, so this
-repository is only needed to (re-)install, patch or update. (Older
-versions of this repo put the launchers into the repository directory;
-the next `./install.sh` run moves them to the game folder and removes
-the old copies.)
+repository is only needed to (re-)install, patch or update.
 
 The launchers do **not** modify the game's `Engine.ini` - the game runs
 in the engine's auto-detect mode, which picks DX10 on the tested Intel
 Arc iGPU and ran stably there. Do not hand-edit `DirectXVersion` in
-`Engine.ini` (see Troubleshooting for what happened with forced DX9).
-Note: the engine probes DX10 at startup, so do NOT disable Wine's
-`d3d10*`/`d3d11` DLLs for this game (`WINEDLLOVERRIDES` with `=d`) -
-the probe hard-crashes and the crash reporter floods the terminal with
-"Excluding module" lines.
+`Engine.ini` (a forced DX9 froze the game - see Troubleshooting), and
+do not disable Wine's `d3d10*`/`d3d11` DLLs via `WINEDLLOVERRIDES`:
+the engine probes DX10 at startup and hard-crashes.
 
 ## Why WineHQ wine (not the distribution's Wine 9.0)
 
-Ubuntu 24.04 ships Wine 9.0, whose memory manager (the "heap" inside
-Wine's `ntdll`) has a bug that reliably kills Anno 1404 under load:
-when the game allocates heavily (high graphics details, the map intro
-cinematic, zooming into a big city), a thread dies with an access
-violation *inside Wine's own code* while holding the process's main
-heap lock. Every other thread then waits forever on that lock - the
-game goes down without any warning, sometimes as a hard freeze,
-sometimes with the crash reporter flooding the terminal with
-"Excluding module" lines. Lowering the graphics details only delays
-it; the Large Address Aware flag does not help against this one (it
-addresses a different, real engine limitation and is still applied).
-
-Captured crash logs show the mechanism: an access violation at an
-address inside Wine's `ntdll` (`code=c0000005 addr=0x7bd353aa`),
-followed by `RtlpWaitForCriticalSection ... "main process heap
-section" ... blocked by` for the remaining threads. Disabling
-WineD3D's multithreaded command stream (`csmt=0`) changes nothing.
-
-A current Wine from the official WineHQ repository runs the game
-stable at maximum details through the exact scenario that kills 9.0.
-`install.sh` therefore adds the WineHQ apt repository and installs
-`winehq-stable` from the very beginning. If you maintain packages
-yourself (`--skip-packages`), install a current Wine - running this
-game on stock Wine 9.x is not supported.
-
-Environment overrides honored by `install.sh` / `uninstall.sh`:
-
-| Variable | Meaning |
-|---|---|
-| `ANNO1404_HOME` | Install root (same as `--home`) |
-| `ANNO1404_PREFIX` | Wine prefix location (default `$ANNO1404_HOME/prefix`) |
-| `ANNO1404_GAME_DIR` | Game directory if you installed to a non-default path |
-| `ANNO1404_DVD` | DVD mount point (same as `--dvd`) |
+Ubuntu 24.04 ships Wine 9.0, whose memory manager has a bug that
+reliably crashes this game under load (map intro, big cities, high
+details). `install.sh` therefore sets up the current `winehq-stable`
+from the official WineHQ repository from the very beginning. If you
+maintain the packages yourself (`--skip-packages`), provide a current
+Wine - running this game on stock Wine 9.x is not supported. Crash
+analysis and signatures: [TROUBLESHOOTING.md](TROUBLESHOOTING.md).
 
 ## Where things live
 
@@ -139,6 +117,10 @@ them.
 
 ## Troubleshooting
 
+Basics for install and launch. Deeper dives - the Wine 9.0 heap-bug
+crash analysis, "Excluding module" diagnostics, crash-evidence
+capture, DXVK - live in [TROUBLESHOOTING.md](TROUBLESHOOTING.md).
+
 - **"Anno4.exe not found" right after the installer started**: normal
   race - the DVD's `setup.exe` only bootstraps the real InstallShield
   wizard, which runs in its own window. Finish the wizard, press Enter in
@@ -156,52 +138,38 @@ them.
   first - delete the game directory and the state file
   (`~/Games/Anno1404/install-state.env`), re-run `./install.sh` and apply
   only 3.1.
-- **Game dies instantly and the terminal floods with "Excluding module"
-  lines**: that's the engine's crash reporter walking loaded modules after a
-  startup crash. In earlier versions of these launchers the cause was the
-  `d3d10`/`d3d11` DLL disables (see the DirectX note above) - fixed. To see
-  the real error, run the game once without the launchers (they silence
-  Wine's debug output): `cd` into the game dir and
-  `WINEPREFIX=~/Games/Anno1404/prefix wine Anno4.exe`.
-- **Black screen for a few seconds on first launch**: shader compilation.
-  Give it 10-30 seconds.
-- **Game crashes or freezes without warning under load - during the map
-  intro cinematic, when zooming into a big city, or generally at high
-  graphics details; sometimes the terminal floods with "Excluding
-  module" lines**: this is the stock Wine 9.0 heap bug (see "Why WineHQ
-  wine" above). Fix: use a current Wine from WineHQ - re-running
-  `./install.sh` sets that up automatically. After switching,
-  `./install.sh` updates the prefix once (a bit of extra time during
-  the install, savegames are not affected). Lowering the graphics
-  details only delays the crash, and the LAA flag does not help.
+- **Game dies instantly and the terminal floods with "Excluding
+  module" lines**: a startup crash - the engine's crash reporter walking
+  loaded modules. To see the real error, run the game once without the
+  launchers (they silence Wine's debug output): `cd` into the game dir and
+  `WINEPREFIX=~/Games/Anno1404/prefix wine Anno4.exe`. Known causes:
+  [TROUBLESHOOTING.md](TROUBLESHOOTING.md).
+- **Black screen for a few seconds on first launch**: shader
+  compilation. Give it 10-30 seconds.
+- **Game crashes or freezes under load** - during the map intro
+  cinematic, when zooming into a big city, or generally at high
+  graphics details: the Wine 9.0 heap bug. Fix: a current Wine from
+  WineHQ - re-running `./install.sh` sets that up automatically
+  (the prefix updates itself once during the install, savegames are
+  not affected; analysis: [TROUBLESHOOTING.md](TROUBLESHOOTING.md)).
+- **Freeze at "Segel setzen"**: a forced `DirectXVersion=9`
+  (hand-edited `Engine.ini`) froze the game on stock Wine 9.0 - use
+  the engine's auto-detect (the launchers' default). Recover by
+  deleting the in-prefix `Ubisoft/Anno1404*` directories (savegames
+  are not affected); the shader cache rebuilds on the next launch.
+- **Fullscreen with multiple monitors - mouse clicks do nothing**
+  (menus and even the quit dialog ignore clicks while audio keeps
+  playing): the game binds its fullscreen window to a single monitor.
+  Workarounds: play in windowed mode (in-game settings), set the
+  monitor you play on as the primary display, or use a Wine virtual
+  desktop.
 - **Wine shows a one-time "Wine Mono is not installed" GUI dialog**
   (typically after a Wine upgrade): Wine Mono is Wine's replacement
-  for Microsoft's .NET Framework. A Wine upgrade updates the prefix
-  on first use, and if that happens in a process without the
-  installer's DLL overrides, Wine asks whether to download Wine Mono.
-  ANNO 1404 does not use .NET: click No / cancel - the dialog is
-  harmless and one-time. The installer and the launchers disable the
-  `mscoree`/`mshtml` DLLs (`WINEDLLOVERRIDES`), and `./install.sh`
-  updates the prefix itself, so in normal use (installer and
-  launcher) the dialog never appears.
-- **Freeze at "Segel setzen" with `DirectXVersion=9` in Engine.ini**:
-  older versions of these launchers forced DirectX 9 via `Engine.ini`,
-  and the game then froze at "Segel setzen" on stock Wine 9.0 -
-  plausibly the same heap bug described above, though that was never
-  re-verified. The launchers no longer touch `Engine.ini`. If your
-  config still contains `DirectXVersion=9` (hand-edited, or leftover
-  from an older launcher), delete the in-prefix `Ubisoft/Anno1404*`
-  directories to reset it; the shader cache rebuilds on the next launch
-  and savegames are not affected.
-- **Bad performance, or rendering glitches such as invisible water (a
-  DX10-mode issue reported by others)**: try DXVK, which routes
-  Direct3D through Vulkan. It needs the 32-bit Vulkan userspace first
-  (`sudo apt install libvulkan1:i386 mesa-vulkan-drivers:i386`), then
-  drop DXVK's 32-bit DLLs (at least `d3d9.dll`; the tarball also ships
-  DX10/11 components) into the game directory - not `syswow64` - and
-  remove the files to revert. Untested in this repo's setup: one
-  attempt without the i386 packages black-screened (audio, no picture).
-  Default here is WineD3D auto-detect, which worked out of the box.
+  for Microsoft's .NET Framework. ANNO 1404 does not use .NET: click
+  No / cancel - the dialog is harmless and one-time. The installer
+  and the launchers disable the `mscoree`/`mshtml` DLLs
+  (`WINEDLLOVERRIDES`) and `./install.sh` updates the prefix itself,
+  so in normal use it never appears.
 - **Crash at startup referencing d3dx9_*.dll**: run
   `WINEPREFIX=~/Games/Anno1404/prefix winetricks d3dx9` (needs network).
 - **Multiplayer**: Ubisoft's online service is dead (shut down 2021). LAN and
