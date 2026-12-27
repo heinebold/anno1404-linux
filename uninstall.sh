@@ -33,6 +33,15 @@ if [[ -d "$GAME_HOME" ]]; then
     if [[ ! -d "$GAME_HOME/prefix" && ! -f "$GAME_HOME/install-state.env" ]]; then
         die "refusing to delete '$GAME_HOME' - no prefix/ and no install-state.env found (not an Anno 1404 install? use ANNO1404_HOME/--home to point at the right directory)"
     fi
+    game_phys="$(cd -P "$GAME_HOME" && pwd)"
+    if [[ "$game_phys" == "/" || "$game_phys" == "//" ]]; then
+        die "refusing to delete '$GAME_HOME' - it resolves to the filesystem root"
+    fi
+    repo_phys="$(cd -P "$REPO_DIR" && pwd)"
+    case $repo_phys in
+        "$game_phys"|"$game_phys"/*)
+            die "refusing to delete '$GAME_HOME' - it contains this repository ('$repo_phys'); deleting it would lose the vendored patches and installer. Remove the game files manually instead." ;;
+    esac
     if confirm "Delete game, Wine prefix and saves under '$GAME_HOME'?"; then
         rm -rf "$GAME_HOME"
         printf '  removed %s\n' "$GAME_HOME"
