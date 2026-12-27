@@ -196,6 +196,14 @@ init_prefix() {
     printf '  DVD mapped as drive D: for the installer\n'
 }
 
+update_prefix() {
+    if [[ -d "$PREFIX" ]]; then
+        info "Updating Wine prefix for the current wine (if needed)"
+        "$WINE_BIN" wineboot -u \
+            || warn "wineboot -u failed; continuing (a prefix in use or a broken prefix may need manual attention)"
+    fi
+}
+
 install_prereqs() {
     if [[ -f "$DVD/support/vcredist_x86.exe" ]]; then
         info "Installing Visual C++ runtime from the DVD"
@@ -439,6 +447,7 @@ EOF
 
 preflight
 ensure_packages
+update_prefix
 load_state
 ensure_game
 apply_patches

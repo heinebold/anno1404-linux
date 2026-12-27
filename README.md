@@ -170,10 +170,20 @@ them.
   graphics details; sometimes the terminal floods with "Excluding
   module" lines**: this is the stock Wine 9.0 heap bug (see "Why WineHQ
   wine" above). Fix: use a current Wine from WineHQ - re-running
-  `./install.sh` sets that up automatically. After switching, the first
-  launch takes a bit longer (the Wine prefix updates itself once);
-  savegames are not affected. Lowering the graphics details only delays
-  the crash, and the LAA flag does not help.
+  `./install.sh` sets that up automatically. After switching,
+  `./install.sh` updates the prefix once (a bit of extra time during
+  the install, savegames are not affected). Lowering the graphics
+  details only delays the crash, and the LAA flag does not help.
+- **Wine shows a one-time "Wine Mono is not installed" GUI dialog**
+  (typically after a Wine upgrade): Wine Mono is Wine's replacement
+  for Microsoft's .NET Framework. A Wine upgrade updates the prefix
+  on first use, and if that happens in a process without the
+  installer's DLL overrides, Wine asks whether to download Wine Mono.
+  ANNO 1404 does not use .NET: click No / cancel - the dialog is
+  harmless and one-time. The installer and the launchers disable the
+  `mscoree`/`mshtml` DLLs (`WINEDLLOVERRIDES`), and `./install.sh`
+  updates the prefix itself, so in normal use (installer and
+  launcher) the dialog never appears.
 - **Freeze at "Segel setzen" with `DirectXVersion=9` in Engine.ini**:
   older versions of these launchers forced DirectX 9 via `Engine.ini`,
   and the game then froze at "Segel setzen" on stock Wine 9.0 -
