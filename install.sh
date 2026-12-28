@@ -398,6 +398,30 @@ EOF
     chmod +x "$file"
 }
 
+remove_shadow_menu_entries() {
+    local shadows=() f
+    while IFS= read -r -d '' f; do
+        case "$(basename "$f")" in
+            anno1404.desktop|anno1404-venice.desktop) continue ;;
+        esac
+        if grep -q "start-anno1404" "$f" 2>/dev/null; then
+            shadows+=("$f")
+        fi
+    done < <(find "$HOME/.local/share/applications" -name '*.desktop' -print0 2>/dev/null)
+    (( ${#shadows[@]} > 0 )) || return 0
+    warn "found menu entries that override the installer's (e.g. created by KDE's 'Edit Application' dialog):"
+    printf '    %s\n' "${shadows[@]}"
+    if confirm_ "Delete them so the installer's menu entries take effect?"; then
+        if rm -f "${shadows[@]}"; then
+            printf '  shadow entries removed\n'
+        else
+            warn "could not remove all shadow entries (continuing)"
+        fi
+    else
+        warn "keeping them - the menu may keep launching stale launcher paths"
+    fi
+}
+
 create_launchers() {
     info "Creating launchers and menu entries"
     local vargs icon
@@ -436,6 +460,7 @@ Icon=$icon
 Categories=Game;StrategyGame;
 EOF
     printf '  Menu entries created (~/.local/share/applications/anno1404*.desktop)\n'
+    remove_shadow_menu_entries
 }
 
 summary() {

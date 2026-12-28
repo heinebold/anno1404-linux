@@ -184,6 +184,15 @@ capture, DXVK - live in [TROUBLESHOOTING.md](TROUBLESHOOTING.md).
   and the launchers disable the `mscoree`/`mshtml` DLLs
   (`WINEDLLOVERRIDES`) and `./install.sh` updates the prefix itself,
   so in normal use it never appears.
+- **Menu entry says "Could not find the program ..." after an update**:
+  desktop environments cache menu entries, and KDE's "Edit Application"
+  dialog creates *shadow copies* in `~/.local/share/applications/`
+  (e.g. `kde-*.desktop`) that override the installer's `.desktop` files -
+  the menu then keeps launching a stale launcher path. `./install.sh`
+  detects such entries and offers to delete them. Manually: keep only
+  `anno1404.desktop` and `anno1404-venice.desktop` there - anything
+  else referencing `start-anno1404` is a shadow - then force a refresh
+  by editing any entry field or logging out and back in.
 - **Crash at startup referencing d3dx9_*.dll**: run
   `WINEPREFIX=~/Games/Anno1404/prefix winetricks d3dx9` (needs network).
 - **Multiplayer**: Ubisoft's online service is dead (shut down 2021). LAN and
