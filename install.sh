@@ -699,6 +699,7 @@ create_launchers() {
 Type=Application
 Name=ANNO 1404
 Comment=Anno 1404 Königsedition (Wine)
+Comment[de]=Anno 1404 Königsedition (Wine)
 Exec="$GAME_HOME/start-anno1404.sh"
 Icon=$icon
 Categories=Game;StrategyGame;
@@ -706,10 +707,12 @@ Actions=gamescope;toggle;
 
 [Desktop Action gamescope]
 Name=Start with gamescope
+Name[de]=Mit gamescope starten
 Exec="$GAME_HOME/start-anno1404.sh" --gamescope
 
 [Desktop Action toggle]
 Name=Start with display unscaled
+Name[de]=Ohne Bildschirmskalierung starten
 Exec="$GAME_HOME/start-anno1404.sh" --toggle
 EOF
     cat > "$HOME/.local/share/applications/anno1404-venice.desktop" <<EOF
@@ -717,6 +720,7 @@ EOF
 Type=Application
 Name=ANNO 1404 Venice
 Comment=Anno 1404 Königsedition - Venice add-on (Wine)
+Comment[de]=Anno 1404 Königsedition - Venedig-Erweiterung (Wine)
 Exec="$GAME_HOME/start-anno1404-venice.sh"
 Icon=$icon
 Categories=Game;StrategyGame;
@@ -724,10 +728,12 @@ Actions=gamescope;toggle;
 
 [Desktop Action gamescope]
 Name=Start with gamescope
+Name[de]=Mit gamescope starten
 Exec="$GAME_HOME/start-anno1404-venice.sh" --gamescope
 
 [Desktop Action toggle]
 Name=Start with display unscaled
+Name[de]=Ohne Bildschirmskalierung starten
 Exec="$GAME_HOME/start-anno1404-venice.sh" --toggle
 EOF
     printf '  Menu entries created (~/.local/share/applications/anno1404*.desktop)\n'
