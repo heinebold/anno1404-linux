@@ -108,22 +108,26 @@ pays 3x the pixel count.
 
 **Fix A - gamescope (recommended):** the game talks to gamescope's
 private display server at scale 1 and renders the true native mode;
-your desktop scaling stays untouched. `./install.sh` tries to
-install gamescope with the other helper packages and - where your
-distribution does not package it (Ubuntu 24.04/noble doesn't) -
-continues with a warning instead of failing (build recipe below;
-with `--skip-packages`, install it yourself).
-
-```bash
-echo 3440x1440 > ~/Games/Anno1404/anno1404-gamescope.conf
-```
-
-Use the native resolution of the screen you play on. The conf file
-is optional and per-machine; without it the launcher starts plain
-Wine. NVIDIA caveat: gamescope generally works with driver 535+ and
-`nvidia-drm.modeset=1` (always set on Wayland sessions), but NVIDIA
-is gamescope's historically flakiest platform - if it misbehaves,
-use Fix B.
+your desktop scaling stays untouched. The launcher reads the current
+display state at launch and runs gamescope at the current resolution
+of the chosen screen - KDE's primary, or the largest screen if no
+primary is known, or the one you name with `--screen NAME` (names
+from `kscreen-doctor -o`). No configuration anywhere. Two caveats:
+this works out of the box when the screen you play on itself runs at
+100% scale (the common multi-monitor case, where another screen's
+scale factor is what inflates the mode list) - if the play screen
+itself is scaled, use Fix B instead; and a rotated panel as the
+target screen gets its unrotated dimensions, so prefer an unrotated
+screen - use `--screen NAME` if the automatic choice lands on a
+rotated one.
+`./install.sh` tries to install gamescope with the other helper
+packages and - where your distribution does not package it
+(Ubuntu 24.04/noble doesn't) - continues with a warning instead of
+failing (build recipe below; with `--skip-packages`, install it
+yourself). NVIDIA caveat: gamescope generally works with driver 535+
+and `nvidia-drm.modeset=1` (always set on Wayland sessions), but
+NVIDIA is gamescope's historically flakiest platform - if it
+misbehaves, use Fix B.
 
 **No gamescope package in your distribution?** Packaging varies by
 distribution (overview: https://repology.org/project/gamescope/versions)
@@ -155,27 +159,38 @@ a missing dependency, install the named `-dev` package and re-run.
 Remove it again with `sudo rm /usr/local/bin/gamescope*`.
 
 **Fix B - temporarily unscale the offending screen:** for the play
-session the launcher sets the (usually built-in) panel to scale 1 and
-restores your normal scale afterwards - even on a crash (trap-based).
+session the launcher sets every screen scaled above 100% to scale 1
+and restores the exact prior state afterwards - even on a crash
+(exit trap). The exact scale values are captured *before* anything
+is changed and written to
+`~/Games/Anno1404/.display-state-backup`, so not even a `kill -9`
+can lose them: the next launch notices the leftover file and
+restores it first. If a change fails halfway, the launcher undoes
+the already-changed screens and starts plain Wine rather than
+guessing. Trade-offs: the desktop re-layouts on start/exit, and the
+unscaled screen is hard to read while playing (a portrait laptop
+panel at scale 1 is effectively unusable - usually fine while gaming
+on the external monitor).
 
-```bash
-echo "eDP-1 1.75" > ~/Games/Anno1404/anno1404-display-toggle.conf
-```
-
-Output name and your normal scale - `kscreen-doctor -o` lists them.
-Trade-offs: the desktop re-layouts on start/exit, and the unscaled
-screen is hard to read while playing (a portrait laptop panel at
-scale 1 is effectively unusable - usually fine while gaming on the
-external monitor).
-
-**Launcher behavior:** the conf files live in `~/Games/Anno1404`
-(`$ANNO1404_HOME`), are only honored in Wayland sessions, and if both
-exist gamescope wins. The menu entries offer both as right-click
+**Launcher behavior:** everything is decided at launch time from
+the live display state (`kscreen-doctor`) - there are no conf files
+to edit. In a Wayland session the launcher checks whether any screen
+is scaled above 100%: none -> plain Wine; some and gamescope is
+installed -> Fix A; some and gamescope is missing -> Fix B
+automatically. The menu entries also offer both as right-click
 actions ("Start with gamescope", "Start with display unscaled"),
-which pass `--gamescope` / `--toggle` to the launchers; a forced path
-with missing/broken conf or missing tool prints a warning and starts
-plain Wine. On X11 or without conf files the launchers behave exactly
-as before.
+which force one path via `--gamescope` / `--toggle`;
+`--screen NAME` overrides the target screen. If the display state
+cannot be read (not a KDE session, or kscreen-doctor's output not
+understood), the launcher warns where it can and starts plain Wine -
+it never changes a scale it did not capture first. On X11 sessions
+the workarounds are skipped entirely (not needed there). The
+launcher reads `kscreen-doctor`'s text output in both layouts KDE
+has shipped (Plasma 5's one-line-per-output and Plasma 6's
+multi-line format, colors stripped), so it survives KDE upgrades.
+Conf files from earlier versions of this repo
+(`anno1404-gamescope.conf`, `anno1404-display-toggle.conf`) are no
+longer read - delete them if you still have them.
 
 Fullscreen itself works on current Wine (11.x). Older reports of
 fullscreen grabbing only one monitor while ignoring mouse clicks

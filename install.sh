@@ -404,61 +404,222 @@ WINE_BIN="/opt/wine-stable/bin/wine"
 cd "\$GAME_DIR"
 
 warn() { printf 'ANNO 1404 launcher: %s\n' "\$*" >&2; }
+run_plain() { exec "\$WINE_BIN" Anno4.exe \$ARGS; }
 
-MODE="\${1:-auto}"
-MODE="\${MODE#--}"
-case "\$MODE" in
-    gamescope|toggle|auto) ;;
-    *) warn "unknown option '\${1}' (supported: --gamescope, --toggle); starting normally" ;;
-esac
+MODE=auto
+SCREEN=""
+while (( \$# > 0 )); do
+    case "\$1" in
+        --gamescope) MODE=gamescope ;;
+        --toggle) MODE=toggle ;;
+        --screen)
+            if [[ \$# -ge 2 && \$2 != --* ]]; then
+                SCREEN="\$2"; shift
+            else
+                warn "'--screen' needs a display name as its value (names from 'kscreen-doctor -o'); ignoring it"
+            fi ;;
+        *) warn "unknown option '\$1' (supported: --gamescope, --toggle, --screen NAME); ignoring it" ;;
+    esac
+    shift
+done
 
 if [[ -z \${WAYLAND_DISPLAY:-} ]]; then
     [[ "\$MODE" == auto ]] || warn "X11 session: no Wayland scaling here, display workarounds are not needed"
-    exec "\$WINE_BIN" Anno4.exe \$ARGS
+    run_plain
 fi
 
-GS_SPEC=""
-if [[ -r "\$GAME_HOME/anno1404-gamescope.conf" ]]; then
-    IFS= read -r GS_SPEC < "\$GAME_HOME/anno1404-gamescope.conf" || true
-    GS_SPEC="\${GS_SPEC//[[:space:]]/}"
-    if [[ ! "\$GS_SPEC" =~ ^[0-9]+x[0-9]+\$ ]]; then
-        warn "invalid anno1404-gamescope.conf '\$GS_SPEC' (expected WIDTHxHEIGHT, e.g. 3440x1440); starting normally"
-        GS_SPEC=""
+BACKUP_FILE="\$GAME_HOME/.display-state-backup"
+
+replay_backup() {
+    [[ -f \$BACKUP_FILE ]] || return 0
+    local n s
+    while read -r n s; do
+        [[ -n \$n ]] || continue
+        kscreen-doctor "output.\$n.scale.\$s" >/dev/null 2>&1 \\
+            || warn "could not restore scale '\$s' of output '\$n' (set it manually in KDE display settings)"
+    done < "\$BACKUP_FILE"
+    rm -f "\$BACKUP_FILE"
+    return 0
+}
+
+if [[ -f \$BACKUP_FILE ]]; then
+    if command -v kscreen-doctor >/dev/null 2>&1; then
+        warn "restoring display state left over from an unclean game exit"
+        replay_backup
+    else
+        warn "display-state backup from an unclean game exit found, but kscreen-doctor is unavailable - it will be retried on the next launch"
     fi
 fi
 
-TOGGLE_OUT="" TOGGLE_SCALE=""
-if [[ -r "\$GAME_HOME/anno1404-display-toggle.conf" ]]; then
-    read -r TOGGLE_OUT TOGGLE_SCALE < "\$GAME_HOME/anno1404-display-toggle.conf" || true
-    TOGGLE_OUT="\${TOGGLE_OUT//[[:space:]]/}"
-    TOGGLE_SCALE="\${TOGGLE_SCALE//[[:space:]]/}"
-    if [[ ! "\$TOGGLE_OUT" =~ ^[A-Za-z0-9_-]+\$ || ! "\$TOGGLE_SCALE" =~ ^[0-9]+(\.[0-9]+)?\$ ]]; then
-        warn "invalid anno1404-display-toggle.conf '\$TOGGLE_OUT \$TOGGLE_SCALE' (expected: OUTPUT SCALE, e.g. 'eDP-1 1.75'); starting normally"
-        TOGGLE_OUT=""
-    fi
+KS_DATA=""
+if command -v kscreen-doctor >/dev/null 2>&1; then
+    KS_DATA="\$(timeout 10 kscreen-doctor -o 2>/dev/null | python3 -c '
+import sys, re
+ansi = re.compile(r"\\x1b\\[[0-9;]*m")
+mode = re.compile(r"[0-9]+:[0-9]+x[0-9]+@[0-9.]+[!*]*")
+out = []
+st = [None, False, False, None, 99, []]
+def emit():
+    name, en, co, scale, prio, modes = st
+    if name and en and co and scale is not None and modes:
+        cur = None
+        for m in modes:
+            if "*" in m:
+                cur = m
+                break
+        if cur:
+            try:
+                sc = float(scale)
+            except ValueError:
+                sys.exit(1)
+            mm = re.match(r"[0-9]+:([0-9]+)x([0-9]+)@", cur)
+            if mm:
+                flag = "0" if sc == 1.0 else "1"
+                out.append("\\t".join([name, scale, mm.group(1), mm.group(2), str(prio), flag]))
+    st[:] = [None, False, False, None, 99, []]
+def modes_of(t):
+    return [tok for tok in t.split() if mode.fullmatch(tok)]
+for line in sys.stdin:
+    line = ansi.sub("", line)
+    t = line.strip()
+    if not t:
+        continue
+    m = re.search(r"Output: [0-9]+ (\\S+)", line)
+    if m:
+        emit()
+        st[0] = m.group(1)
+        if re.search(r"\\bdisabled\\b", line):
+            st[1] = False
+        if re.search(r"disable unsupported", line):
+            st[1] = True
+        if re.search(r"\\benabled\\b", line):
+            st[1] = True
+        if re.search(r"\\bdisconnected\\b", line):
+            st[2] = False
+        if re.search(r"\\bconnected\\b", line):
+            st[2] = True
+        m = re.search(r"\\bpriority ([0-9]+)", line)
+        if m:
+            st[4] = int(m.group(1))
+        m = re.search(r"Scale: ([0-9.]+)", line)
+        if m:
+            st[3] = m.group(1)
+        if "Modes:" in line:
+            st[5] = modes_of(t)
+        continue
+    if t == "enabled" or t == "disable unsupported":
+        st[1] = True
+    elif t == "disabled":
+        st[1] = False
+    elif t == "connected":
+        st[2] = True
+    elif t == "disconnected":
+        st[2] = False
+    elif re.fullmatch(r"priority [0-9]+", t):
+        st[4] = int(t.split()[1])
+    elif t.startswith("Scale: "):
+        st[3] = t.split()[1]
+    elif t.startswith("Modes:"):
+        st[5] = modes_of(t)
+emit()
+if out:
+    print("\\n".join(out))
+' || true)"
 fi
+
+names=() scales=() mws=() mhs=() prios=() sflag=()
+if [[ -n \$KS_DATA ]]; then
+    while IFS=\$'\\t' read -r n s w h p f; do
+        [[ -n \$n ]] || continue
+        names+=("\$n") scales+=("\$s") mws+=("\$w") mhs+=("\$h") prios+=("\$p") sflag+=("\$f")
+    done <<< "\$KS_DATA"
+fi
+scaled_idx=()
+for i in "\${!names[@]}"; do
+    if [[ \${sflag[\$i]} == 1 ]]; then
+        scaled_idx+=("\$i")
+    fi
+done
+
+target_w="" target_h=""
+pick_target() {
+    local i best=-1 area=0
+    if [[ -n \$SCREEN ]]; then
+        for i in "\${!names[@]}"; do
+            if [[ \${names[\$i]} == "\$SCREEN" ]]; then
+                best=\$i
+                break
+            fi
+        done
+        if (( best < 0 )); then
+            warn "screen '\$SCREEN' not found - names come from 'kscreen-doctor -o' (e.g. eDP-1, DP-3); starting normally"
+            return 1
+        fi
+    else
+        for i in "\${!names[@]}"; do
+            if [[ \${prios[\$i]} == 1 ]]; then
+                best=\$i
+                break
+            fi
+        done
+        if (( best < 0 )); then
+            for i in "\${!names[@]}"; do
+                if (( \${mws[\$i]} * \${mhs[\$i]} > area )); then
+                    area=\$(( \${mws[\$i]} * \${mhs[\$i]} ))
+                    best=\$i
+                fi
+            done
+        fi
+        if (( best < 0 )); then
+            warn "no usable screen found; starting normally"
+            return 1
+        fi
+    fi
+    target_w="\${mws[\$best]}"
+    target_h="\${mhs[\$best]}"
+    return 0
+}
 
 start_gamescope() {
-    if [[ -z "\$GS_SPEC" ]]; then
-        warn "no valid anno1404-gamescope.conf in \$GAME_HOME (e.g. 'echo 3440x1440 > \$GAME_HOME/anno1404-gamescope.conf'); starting normally"
+    if ! command -v gamescope >/dev/null 2>&1; then
+        warn "gamescope is not installed (see TROUBLESHOOTING.md 'Fix A' for the build recipe); starting normally"
         return 1
     fi
-    command -v gamescope >/dev/null 2>&1 || { warn "gamescope is not installed (see TROUBLESHOOTING.md 'Fix A' for the build recipe); starting normally"; return 1; }
-    local w="\${GS_SPEC%x*}" h="\${GS_SPEC#*x}"
-    exec gamescope -W "\$w" -H "\$h" -w "\$w" -h "\$h" -f -- "\$WINE_BIN" Anno4.exe \$ARGS
+    if [[ -z \$KS_DATA ]]; then
+        warn "cannot determine the display state (KDE's kscreen-doctor missing or its output unreadable); starting normally"
+        return 1
+    fi
+    pick_target || return 1
+    exec gamescope -W "\$target_w" -H "\$target_h" -w "\$target_w" -h "\$target_h" -f -- "\$WINE_BIN" Anno4.exe \$ARGS
 }
 
 start_toggle() {
-    if [[ -z "\$TOGGLE_OUT" ]]; then
-        warn "no valid anno1404-display-toggle.conf in \$GAME_HOME (e.g. 'echo \"eDP-1 1.75\" > \$GAME_HOME/anno1404-display-toggle.conf'); starting normally"
+    if [[ -z \$KS_DATA ]]; then
+        warn "cannot determine the display state (KDE's kscreen-doctor missing or its output unreadable); starting normally"
         return 1
     fi
-    command -v kscreen-doctor >/dev/null 2>&1 || { warn "kscreen-doctor not found (KDE only); starting normally"; return 1; }
-    if ! kscreen-doctor "output.\$TOGGLE_OUT.scale.1"; then
-        warn "kscreen-doctor failed for output '\$TOGGLE_OUT' (name from 'kscreen-doctor -o'?); starting normally"
+    if (( \${#scaled_idx[@]} == 0 )); then
+        warn "no scaled screens detected - nothing to toggle; starting normally"
         return 1
     fi
-    trap 'kscreen-doctor "output.\$TOGGLE_OUT.scale.\$TOGGLE_SCALE" >/dev/null 2>&1 || true' EXIT
+    local i j changed=()
+    : > "\$BACKUP_FILE"
+    for i in "\${scaled_idx[@]}"; do
+        printf '%s %s\n' "\${names[\$i]}" "\${scales[\$i]}" >> "\$BACKUP_FILE"
+    done
+    for i in "\${scaled_idx[@]}"; do
+        if kscreen-doctor "output.\${names[\$i]}.scale.1"; then
+            changed+=("\$i")
+        else
+            warn "failed to unscale '\${names[\$i]}' - restoring the previous state"
+            for j in "\${changed[@]}"; do
+                kscreen-doctor "output.\${names[\$j]}.scale.\${scales[\$j]}" >/dev/null 2>&1 || true
+            done
+            rm -f "\$BACKUP_FILE"
+            return 1
+        fi
+    done
+    trap 'replay_backup' EXIT
     trap 'exit 130' INT TERM
     sleep 1
     "\$WINE_BIN" Anno4.exe \$ARGS
@@ -466,15 +627,25 @@ start_toggle() {
 }
 
 case "\$MODE" in
-    gamescope) start_gamescope || exec "\$WINE_BIN" Anno4.exe \$ARGS ;;
-    toggle)    start_toggle || exec "\$WINE_BIN" Anno4.exe \$ARGS ;;
-    *)         if [[ -n "\$GS_SPEC" ]]; then
-                   start_gamescope || exec "\$WINE_BIN" Anno4.exe \$ARGS
-               elif [[ -n "\$TOGGLE_OUT" ]]; then
-                   start_toggle || exec "\$WINE_BIN" Anno4.exe \$ARGS
-               else
-                   exec "\$WINE_BIN" Anno4.exe \$ARGS
-               fi ;;
+    gamescope) start_gamescope || run_plain ;;
+    toggle) start_toggle || run_plain ;;
+    auto)
+        if [[ -n \$KS_DATA ]]; then
+            if (( \${#scaled_idx[@]} > 0 )); then
+                if command -v gamescope >/dev/null 2>&1; then
+                    start_gamescope || run_plain
+                else
+                    start_toggle || run_plain
+                fi
+            else
+                run_plain
+            fi
+        elif command -v kscreen-doctor >/dev/null 2>&1; then
+            warn "KDE display state unreadable (kscreen-doctor present but its output could not be parsed); starting normally"
+            run_plain
+        else
+            run_plain
+        fi ;;
 esac
 EOF
     chmod +x "$file"

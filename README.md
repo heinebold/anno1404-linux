@@ -115,7 +115,6 @@ fonts-wine`. Never use `apt remove 'wine*'`: that glob also matches
 | Launchers | `~/Games/Anno1404/start-anno1404*.sh` (menu entries in `~/.local/share/applications/`) |
 | Savegames | `~/Documents/Anno 1404/Savegames`, `~/Documents/Anno 1404 Venice/Savegames` |
 | Game config | in-prefix `%APPDATA%/Ubisoft/Anno1404*` (Engine.ini) |
-| Display confs (optional) | `~/Games/Anno1404/anno1404-gamescope.conf` (e.g. `3440x1440`), `anno1404-display-toggle.conf` (e.g. `eDP-1 1.75`) - Wayland scaling workarounds, see [TROUBLESHOOTING.md](TROUBLESHOOTING.md) |
 | Patch cache | `patches/` in this repo (downloaded once, gitignored; SHA256-verified before use) |
 
 ## Uninstall
@@ -187,9 +186,10 @@ capture, DXVK - live in [TROUBLESHOOTING.md](TROUBLESHOOTING.md).
   scaled above 100% (e.g. a laptop panel at 1.75), the game's
   resolution list shows the real modes multiplied by that factor
   (3440x1440 appears as 6020x2520) - and picking such a mode gives a
-  tiny HUD, soft text and tripled fill rate. Fix: gamescope or a
-  temporary scale toggle, wired into the launchers as optional conf
-  files - see [TROUBLESHOOTING.md](TROUBLESHOOTING.md). X11 sessions
+  tiny HUD, soft text and tripled fill rate. Fix: gamescope, or a
+  temporary scale toggle with exact-state restore - both engage
+  automatically at launch when needed (KDE/Wayland), see
+  [TROUBLESHOOTING.md](TROUBLESHOOTING.md). X11 sessions
   are unaffected. If fullscreen still ignores mouse clicks (old
   Wine 9.0 setups): play windowed, or use a Wine virtual desktop.
 - **Wine shows a one-time "Wine Mono is not installed" GUI dialog**
