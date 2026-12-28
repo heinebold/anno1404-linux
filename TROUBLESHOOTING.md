@@ -108,10 +108,11 @@ pays 3x the pixel count.
 
 **Fix A - gamescope (recommended):** the game talks to gamescope's
 private display server at scale 1 and renders the true native mode;
-your desktop scaling stays untouched.
+your desktop scaling stays untouched. `./install.sh` installs
+gamescope together with the other helper packages (with
+`--skip-packages`, install it manually: `sudo apt install gamescope`).
 
 ```bash
-sudo apt install gamescope
 echo 3440x1440 > ~/Games/Anno1404/anno1404-gamescope.conf
 ```
 

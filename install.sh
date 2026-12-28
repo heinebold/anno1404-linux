@@ -116,14 +116,15 @@ resolve_wine() {
 }
 
 ensure_packages() {
-    info "Checking host packages (WineHQ wine, winetricks, cabextract, icoutils, unzip)"
+    info "Checking host packages (WineHQ wine, winetricks, cabextract, icoutils, unzip, gamescope)"
     if (( SKIP_PACKAGES )); then
         warn "skipping package installation (--skip-packages)"
     else
         local missing=()
-        for cmd in winetricks cabextract wrestool icotool unzip; do
+        for cmd in winetricks cabextract unzip gamescope; do
             command -v "$cmd" >/dev/null 2>&1 || missing+=("$cmd")
         done
+        command -v wrestool >/dev/null 2>&1 && command -v icotool >/dev/null 2>&1 || missing+=(icoutils)
         command -v curl >/dev/null 2>&1 || command -v wget >/dev/null 2>&1 || missing+=(curl)
         if ! dpkg --print-foreign-architectures 2>/dev/null | grep -q '^i386$'; then
             sudo dpkg --add-architecture i386

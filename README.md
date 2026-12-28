@@ -50,7 +50,8 @@ run (`--force-patches` re-runs it even after success).
 1. Installs a **current Wine from the official WineHQ repository**
    (`winehq-stable`; the stock Ubuntu Wine 9.0 has a bug that crashes
    this game - see "Why WineHQ wine" below), plus `winetricks`,
-   `cabextract`, `icoutils` and `unzip`, and enables i386 multiarch
+   `cabextract`, `icoutils`, `unzip` and `gamescope` (Wayland display
+   workaround), and enables i386 multiarch
    (needs sudo)
 2. Creates a dedicated Wine prefix at `~/Games/Anno1404/prefix`
    (Windows 7 profile) and maps the DVD as drive `D:`
