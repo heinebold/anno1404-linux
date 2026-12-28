@@ -20,11 +20,25 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
+remove_menu_entries() {
+    rm -f "$HOME/.local/share/applications/anno1404.desktop" \
+          "$HOME/.local/share/applications/anno1404-venice.desktop"
+    local f
+    while IFS= read -r -d '' f; do
+        case "$(basename "$f")" in
+            anno1404.desktop|anno1404-venice.desktop) continue ;;
+        esac
+        if grep -q "start-anno1404" "$f" 2>/dev/null; then
+            rm -f "$f"
+            printf '  removed shadow menu entry %s\n' "$f"
+        fi
+    done < <(find "$HOME/.local/share/applications" -name '*.desktop' -print0 2>/dev/null)
+}
+
 [[ $EUID -eq 0 ]] && die "do not run this script as root"
 
 info "Removing menu entries"
-rm -f "$HOME/.local/share/applications/anno1404.desktop" \
-      "$HOME/.local/share/applications/anno1404-venice.desktop"
+remove_menu_entries
 
 if [[ -d "$GAME_HOME" ]]; then
     if [[ "$GAME_HOME" == "$HOME" || "$GAME_HOME" == "/" ]]; then
