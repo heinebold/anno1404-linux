@@ -387,13 +387,87 @@ gen_launcher() {
 set -euo pipefail
 PREFIX="$PREFIX"
 GAME_DIR="$GAME_DIR"
+GAME_HOME="$GAME_HOME"
 ARGS="$args"
 export WINEPREFIX="\$PREFIX" WINEDEBUG=-all
 export WINEDLLOVERRIDES="mscoree,mshtml=d"
 WINE_BIN="/opt/wine-stable/bin/wine"
 [[ -x "\$WINE_BIN" ]] || WINE_BIN="\$(command -v wine)"
 cd "\$GAME_DIR"
-exec "\$WINE_BIN" Anno4.exe \$ARGS
+
+warn() { printf 'ANNO 1404 launcher: %s\n' "\$*" >&2; }
+
+MODE="\${1:-auto}"
+MODE="\${MODE#--}"
+case "\$MODE" in
+    gamescope|toggle|auto) ;;
+    *) warn "unknown option '\${1}' (supported: --gamescope, --toggle); starting normally" ;;
+esac
+
+if [[ -z \${WAYLAND_DISPLAY:-} ]]; then
+    [[ "\$MODE" == auto ]] || warn "X11 session: no Wayland scaling here, display workarounds are not needed"
+    exec "\$WINE_BIN" Anno4.exe \$ARGS
+fi
+
+GS_SPEC=""
+if [[ -r "\$GAME_HOME/anno1404-gamescope.conf" ]]; then
+    IFS= read -r GS_SPEC < "\$GAME_HOME/anno1404-gamescope.conf" || true
+    GS_SPEC="\${GS_SPEC//[[:space:]]/}"
+    if [[ ! "\$GS_SPEC" =~ ^[0-9]+x[0-9]+\$ ]]; then
+        warn "invalid anno1404-gamescope.conf '\$GS_SPEC' (expected WIDTHxHEIGHT, e.g. 3440x1440); starting normally"
+        GS_SPEC=""
+    fi
+fi
+
+TOGGLE_OUT="" TOGGLE_SCALE=""
+if [[ -r "\$GAME_HOME/anno1404-display-toggle.conf" ]]; then
+    read -r TOGGLE_OUT TOGGLE_SCALE < "\$GAME_HOME/anno1404-display-toggle.conf" || true
+    TOGGLE_OUT="\${TOGGLE_OUT//[[:space:]]/}"
+    TOGGLE_SCALE="\${TOGGLE_SCALE//[[:space:]]/}"
+    if [[ ! "\$TOGGLE_OUT" =~ ^[A-Za-z0-9_-]+\$ || ! "\$TOGGLE_SCALE" =~ ^[0-9]+(\.[0-9]+)?\$ ]]; then
+        warn "invalid anno1404-display-toggle.conf '\$TOGGLE_OUT \$TOGGLE_SCALE' (expected: OUTPUT SCALE, e.g. 'eDP-1 1.75'); starting normally"
+        TOGGLE_OUT=""
+    fi
+fi
+
+start_gamescope() {
+    if [[ -z "\$GS_SPEC" ]]; then
+        warn "no valid anno1404-gamescope.conf in \$GAME_HOME (e.g. 'echo 3440x1440 > \$GAME_HOME/anno1404-gamescope.conf'); starting normally"
+        return 1
+    fi
+    command -v gamescope >/dev/null 2>&1 || { warn "gamescope is not installed (sudo apt install gamescope); starting normally"; return 1; }
+    local w="\${GS_SPEC%x*}" h="\${GS_SPEC#*x}"
+    exec gamescope -W "\$w" -H "\$h" -w "\$w" -h "\$h" -f -- "\$WINE_BIN" Anno4.exe \$ARGS
+}
+
+start_toggle() {
+    if [[ -z "\$TOGGLE_OUT" ]]; then
+        warn "no valid anno1404-display-toggle.conf in \$GAME_HOME (e.g. 'echo \"eDP-1 1.75\" > \$GAME_HOME/anno1404-display-toggle.conf'); starting normally"
+        return 1
+    fi
+    command -v kscreen-doctor >/dev/null 2>&1 || { warn "kscreen-doctor not found (KDE only); starting normally"; return 1; }
+    if ! kscreen-doctor "output.\$TOGGLE_OUT.scale.1"; then
+        warn "kscreen-doctor failed for output '\$TOGGLE_OUT' (name from 'kscreen-doctor -o'?); starting normally"
+        return 1
+    fi
+    trap 'kscreen-doctor "output.\$TOGGLE_OUT.scale.\$TOGGLE_SCALE" >/dev/null 2>&1 || true' EXIT
+    trap 'exit 130' INT TERM
+    sleep 1
+    "\$WINE_BIN" Anno4.exe \$ARGS
+    exit 0
+}
+
+case "\$MODE" in
+    gamescope) start_gamescope || exec "\$WINE_BIN" Anno4.exe \$ARGS ;;
+    toggle)    start_toggle || exec "\$WINE_BIN" Anno4.exe \$ARGS ;;
+    *)         if [[ -n "\$GS_SPEC" ]]; then
+                   start_gamescope || exec "\$WINE_BIN" Anno4.exe \$ARGS
+               elif [[ -n "\$TOGGLE_OUT" ]]; then
+                   start_toggle || exec "\$WINE_BIN" Anno4.exe \$ARGS
+               else
+                   exec "\$WINE_BIN" Anno4.exe \$ARGS
+               fi ;;
+esac
 EOF
     chmod +x "$file"
 }
@@ -449,6 +523,15 @@ Comment=Anno 1404 Königsedition (Wine)
 Exec="$GAME_HOME/start-anno1404.sh"
 Icon=$icon
 Categories=Game;StrategyGame;
+Actions=gamescope;toggle;
+
+[Desktop Action gamescope]
+Name=Start with gamescope
+Exec="$GAME_HOME/start-anno1404.sh" --gamescope
+
+[Desktop Action toggle]
+Name=Start with display unscaled
+Exec="$GAME_HOME/start-anno1404.sh" --toggle
 EOF
     cat > "$HOME/.local/share/applications/anno1404-venice.desktop" <<EOF
 [Desktop Entry]
@@ -458,6 +541,15 @@ Comment=Anno 1404 Königsedition - Venice add-on (Wine)
 Exec="$GAME_HOME/start-anno1404-venice.sh"
 Icon=$icon
 Categories=Game;StrategyGame;
+Actions=gamescope;toggle;
+
+[Desktop Action gamescope]
+Name=Start with gamescope
+Exec="$GAME_HOME/start-anno1404-venice.sh" --gamescope
+
+[Desktop Action toggle]
+Name=Start with display unscaled
+Exec="$GAME_HOME/start-anno1404-venice.sh" --toggle
 EOF
     printf '  Menu entries created (~/.local/share/applications/anno1404*.desktop)\n'
     remove_shadow_menu_entries

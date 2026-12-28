@@ -113,6 +113,7 @@ fonts-wine`. Never use `apt remove 'wine*'`: that glob also matches
 | Launchers | `~/Games/Anno1404/start-anno1404*.sh` (menu entries in `~/.local/share/applications/`) |
 | Savegames | `~/Documents/Anno 1404/Savegames`, `~/Documents/Anno 1404 Venice/Savegames` |
 | Game config | in-prefix `%APPDATA%/Ubisoft/Anno1404*` (Engine.ini) |
+| Display confs (optional) | `~/Games/Anno1404/anno1404-gamescope.conf` (e.g. `3440x1440`), `anno1404-display-toggle.conf` (e.g. `eDP-1 1.75`) - Wayland scaling workarounds, see [TROUBLESHOOTING.md](TROUBLESHOOTING.md) |
 | Patch cache | `patches/` in this repo (downloaded once, gitignored; SHA256-verified before use) |
 
 ## Uninstall
@@ -178,12 +179,16 @@ capture, DXVK - live in [TROUBLESHOOTING.md](TROUBLESHOOTING.md).
   the engine's auto-detect (the launchers' default). Recover by
   deleting the in-prefix `Ubisoft/Anno1404*` directories (savegames
   are not affected); the shader cache rebuilds on the next launch.
-- **Fullscreen with multiple monitors - mouse clicks do nothing**
-  (menus and even the quit dialog ignore clicks while audio keeps
-  playing): the game binds its fullscreen window to a single monitor.
-  Workarounds: play in windowed mode (in-game settings), set the
-  monitor you play on as the primary display, or use a Wine virtual
-  desktop.
+- **Fullscreen / display issues on multi-monitor Wayland sessions**:
+  fullscreen works on current Wine (11.x). But when any screen is
+  scaled above 100% (e.g. a laptop panel at 1.75), the game's
+  resolution list shows the real modes multiplied by that factor
+  (3440x1440 appears as 6020x2520) - and picking such a mode gives a
+  tiny HUD, soft text and tripled fill rate. Fix: gamescope or a
+  temporary scale toggle, wired into the launchers as optional conf
+  files - see [TROUBLESHOOTING.md](TROUBLESHOOTING.md). X11 sessions
+  are unaffected. If fullscreen still ignores mouse clicks (old
+  Wine 9.0 setups): play windowed, or use a Wine virtual desktop.
 - **Wine shows a one-time "Wine Mono is not installed" GUI dialog**
   (typically after a Wine upgrade): Wine Mono is Wine's replacement
   for Microsoft's .NET Framework. ANNO 1404 does not use .NET: click

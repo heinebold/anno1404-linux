@@ -79,6 +79,78 @@ What to look for:
 - a trailing `0x80000101` (EXCEPTION_WINE_ASSERTION): Wine itself
   gave up after the cascade
 
+## Wayland scaling: oversized resolution list, tiny HUD, blurry text
+
+**Symptom** - multi-monitor Wayland sessions where any screen uses a
+scale factor above 100% (observed: laptop panel at 1.75, external
+monitor at 1):
+
+- The game's resolution list contains inflated modes like 6020x2520 -
+  exactly `real mode x highest scale factor in the setup`
+  (3440x1440 x 1.75 = 6020x2520).
+- Picking such a mode renders the game at that inflated resolution:
+  HUD and controls shrink (the game's UI is largely fixed-pixel),
+  text goes soft (non-integer downscale), and the fill rate triples
+  for nothing (verified: tiny controls, blurry text, laggy graphics).
+
+**Cause:** X11 applications - everything Wine runs - get one uniform
+scale factor from the compositor: the highest one among all screens
+(the X protocol has no per-output scale). A monitor at scale 1 is
+reported to the game at `native x 1.75`, so Wine's mode enumeration
+lists the inflated modes. This does not happen on X11 sessions -
+XRandR reports the true modes there.
+
+**Not a fix:** picking the inflated mode. The compositor downscales
+it back to the panel, which sounds like free supersampling, but
+Anno 1404's HUD is largely fixed-pixel: it comes out 1.75x smaller
+relative to the screen, the downscale softens text, and the game
+pays 3x the pixel count.
+
+**Fix A - gamescope (recommended):** the game talks to gamescope's
+private display server at scale 1 and renders the true native mode;
+your desktop scaling stays untouched.
+
+```bash
+sudo apt install gamescope
+echo 3440x1440 > ~/Games/Anno1404/anno1404-gamescope.conf
+```
+
+Use the native resolution of the screen you play on. The conf file
+is optional and per-machine; without it the launcher starts plain
+Wine. NVIDIA caveat: gamescope generally works with driver 535+ and
+`nvidia-drm.modeset=1` (always set on Wayland sessions), but NVIDIA
+is gamescope's historically flakiest platform - if it misbehaves,
+use Fix B.
+
+**Fix B - temporarily unscale the offending screen:** for the play
+session the launcher sets the (usually built-in) panel to scale 1 and
+restores your normal scale afterwards - even on a crash (trap-based).
+
+```bash
+echo "eDP-1 1.75" > ~/Games/Anno1404/anno1404-display-toggle.conf
+```
+
+Output name and your normal scale - `kscreen-doctor -o` lists them.
+Trade-offs: the desktop re-layouts on start/exit, and the unscaled
+screen is hard to read while playing (a portrait laptop panel at
+scale 1 is effectively unusable - usually fine while gaming on the
+external monitor).
+
+**Launcher behavior:** the conf files live in `~/Games/Anno1404`
+(`$ANNO1404_HOME`), are only honored in Wayland sessions, and if both
+exist gamescope wins. The menu entries offer both as right-click
+actions ("Start with gamescope", "Start with display unscaled"),
+which pass `--gamescope` / `--toggle` to the launchers; a forced path
+with missing/broken conf or missing tool prints a warning and starts
+plain Wine. On X11 or without conf files the launchers behave exactly
+as before.
+
+Fullscreen itself works on current Wine (11.x). Older reports of
+fullscreen grabbing only one monitor while ignoring mouse clicks
+apply to old Wine 9.0 setups - if you still see that, play windowed
+or use a Wine virtual desktop
+(`wine explorer /desktop=ANNO,1920x1080 Anno4.exe`).
+
 ## Optional: DXVK for performance / rendering glitches
 
 DXVK routes Direct3D through Vulkan. Others reported it fixes a
@@ -101,3 +173,4 @@ the box on the tested Intel Arc iGPU.
 - https://svdragster.github.io/notes/anno-1404-invisible-water-proton.html -
   the DX9 + DXVK invisible-water fix for the same engine quirk
 - https://www.winehq.org - WineHQ repository and current Wine builds
+- https://github.com/ValveSoftware/gamescope - Valve's nested compositor
