@@ -50,7 +50,8 @@ run (`--force-patches` re-runs it even after success).
 1. Installs a **current Wine from the official WineHQ repository**
    (`winehq-stable`; the stock Ubuntu Wine 9.0 has a bug that crashes
    this game - see "Why WineHQ wine" below), plus `winetricks`,
-   `cabextract`, `icoutils` and `unzip` (and `gamescope` where the
+   `cabextract`, `icoutils`, `unzip` and `libnotify-bin` (desktop
+   notification when a launcher falls back; and `gamescope` where the
    distribution ships it - Wayland display workaround), and enables
    i386 multiarch
    (needs sudo)

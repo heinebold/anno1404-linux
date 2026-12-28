@@ -116,7 +116,7 @@ resolve_wine() {
 }
 
 ensure_packages() {
-    info "Checking host packages (WineHQ wine, winetricks, cabextract, icoutils, unzip; gamescope optional)"
+    info "Checking host packages (WineHQ wine, winetricks, cabextract, icoutils, unzip, libnotify-bin; gamescope optional)"
     if (( SKIP_PACKAGES )); then
         warn "skipping package installation (--skip-packages)"
     else
@@ -125,6 +125,7 @@ ensure_packages() {
             command -v "$cmd" >/dev/null 2>&1 || missing+=("$cmd")
         done
         command -v wrestool >/dev/null 2>&1 && command -v icotool >/dev/null 2>&1 || missing+=(icoutils)
+        command -v notify-send >/dev/null 2>&1 || missing+=(libnotify-bin)
         command -v curl >/dev/null 2>&1 || command -v wget >/dev/null 2>&1 || missing+=(curl)
         if ! dpkg --print-foreign-architectures 2>/dev/null | grep -q '^i386$'; then
             sudo dpkg --add-architecture i386
@@ -403,7 +404,14 @@ WINE_BIN="/opt/wine-stable/bin/wine"
 [[ -x "\$WINE_BIN" ]] || WINE_BIN="\$(command -v wine)"
 cd "\$GAME_DIR"
 
-warn() { printf 'ANNO 1404 launcher: %s\n' "\$*" >&2; }
+warn() {
+    printf 'ANNO 1404 launcher: %s\n' "\$*" >&2
+    if [[ ! -t 2 ]] && command -v notify-send >/dev/null 2>&1; then
+        notify-send -a "ANNO 1404" "ANNO 1404 launcher" "\$*" || true
+    elif [[ ! -t 2 ]] && command -v kdialog >/dev/null 2>&1; then
+        kdialog --title "ANNO 1404 launcher" --passivepopup "\$*" 5 || true
+    fi
+}
 run_plain() { exec "\$WINE_BIN" Anno4.exe \$ARGS; }
 
 MODE=auto

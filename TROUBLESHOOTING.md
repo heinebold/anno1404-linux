@@ -224,7 +224,12 @@ which force one path via `--gamescope` / `--toggle`;
 cannot be read (not a KDE session, or kscreen-doctor's output not
 understood), the launcher warns where it can and starts plain Wine -
 it never changes a scale it did not capture first. On X11 sessions
-the workarounds are skipped entirely (not needed there). The
+the workarounds are skipped entirely (not needed there). Whenever a
+launcher degrades like that (missing tool, unreadable display state,
+forced mode not applicable) it warns on stderr - and, when stderr is
+not a terminal (a menu launch), additionally as a passive desktop
+notification (`notify-send`, hence `libnotify-bin`; `kdialog
+--passivepopup` as fallback) - the game still starts. The
 launcher reads `kscreen-doctor`'s text output in both layouts KDE
 has shipped (Plasma 5's one-line-per-output and Plasma 6's
 multi-line format, colors stripped), so it survives KDE upgrades.
