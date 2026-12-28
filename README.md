@@ -97,6 +97,13 @@ maintain the packages yourself (`--skip-packages`), provide a current
 Wine - running this game on stock Wine 9.x is not supported. Crash
 analysis and signatures: [TROUBLESHOOTING.md](TROUBLESHOOTING.md).
 
+Note: the WineHQ packages take over the standard `wine` command -
+`/usr/bin/wine` symlinks to `/opt/wine-stable/bin/wine` - so an
+obsolete distribution Wine can simply be removed afterwards, by exact
+package names: `sudo apt remove wine wine64 wine32:i386 libwine
+fonts-wine`. Never use `apt remove 'wine*'`: that glob also matches
+`winehq-stable` / `wine-stable*` and would remove the new Wine.
+
 ## Where things live
 
 | What | Where |
