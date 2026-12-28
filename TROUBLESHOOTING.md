@@ -108,9 +108,11 @@ pays 3x the pixel count.
 
 **Fix A - gamescope (recommended):** the game talks to gamescope's
 private display server at scale 1 and renders the true native mode;
-your desktop scaling stays untouched. `./install.sh` installs
-gamescope together with the other helper packages (with
-`--skip-packages`, install it manually: `sudo apt install gamescope`).
+your desktop scaling stays untouched. `./install.sh` tries to
+install gamescope with the other helper packages and - where your
+distribution does not package it (Ubuntu 24.04/noble doesn't) -
+continues with a warning instead of failing (build recipe below;
+with `--skip-packages`, install it yourself).
 
 ```bash
 echo 3440x1440 > ~/Games/Anno1404/anno1404-gamescope.conf
@@ -122,6 +124,35 @@ Wine. NVIDIA caveat: gamescope generally works with driver 535+ and
 `nvidia-drm.modeset=1` (always set on Wayland sessions), but NVIDIA
 is gamescope's historically flakiest platform - if it misbehaves,
 use Fix B.
+
+**No gamescope package in your distribution?** Packaging varies by
+distribution (overview: https://repology.org/project/gamescope/versions)
+and Valve ships no official apt repository - only SteamOS bundles it.
+To build it from source (recipe from upstream's README;
+**not tested by this repo**):
+
+```bash
+sudo apt install meson ninja-build pkg-config cmake libpipewire-0.3-dev \
+  hwdata libx11-dev libwayland-dev libvulkan-dev wayland-protocols \
+  libx11-xcb-dev libxdamage-dev libxcomposite-dev libxcursor-dev \
+  libxxf86vm-dev libxtst-dev libxres-dev libxmu-dev libxkbcommon-dev \
+  libcap-dev libsdl2-dev libavif-dev libpixman-1-dev liblcms2-dev \
+  libseat-dev libinput-dev xwayland libxcb-composite0-dev \
+  libxcb-ewmh-dev libxcb-icccm4-dev libxcb-res0-dev glslang-tools \
+  libluajit-5.1-dev libcatch2-dev
+git clone --recursive https://github.com/ValveSoftware/gamescope.git
+cd gamescope
+meson setup build/
+ninja -C build/
+sudo meson install -C build/ --skip-subprojects
+```
+
+This installs to `/usr/local/bin/gamescope`, which the launchers
+pick up automatically (they only call `command -v gamescope`). The
+libraries missing from noble (libliftoff, libdisplay-info) come
+with the source as git submodules. If `meson setup` complains about
+a missing dependency, install the named `-dev` package and re-run.
+Remove it again with `sudo rm /usr/local/bin/gamescope*`.
 
 **Fix B - temporarily unscale the offending screen:** for the play
 session the launcher sets the (usually built-in) panel to scale 1 and

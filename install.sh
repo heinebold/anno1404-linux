@@ -116,12 +116,12 @@ resolve_wine() {
 }
 
 ensure_packages() {
-    info "Checking host packages (WineHQ wine, winetricks, cabextract, icoutils, unzip, gamescope)"
+    info "Checking host packages (WineHQ wine, winetricks, cabextract, icoutils, unzip; gamescope optional)"
     if (( SKIP_PACKAGES )); then
         warn "skipping package installation (--skip-packages)"
     else
         local missing=()
-        for cmd in winetricks cabextract unzip gamescope; do
+        for cmd in winetricks cabextract unzip; do
             command -v "$cmd" >/dev/null 2>&1 || missing+=("$cmd")
         done
         command -v wrestool >/dev/null 2>&1 && command -v icotool >/dev/null 2>&1 || missing+=(icoutils)
@@ -135,6 +135,13 @@ ensure_packages() {
             sudo apt-get install -y "${missing[@]}" || die "failed to install: ${missing[*]}"
         else
             printf '  helper packages already installed\n'
+        fi
+        if command -v gamescope >/dev/null 2>&1; then
+            printf '  gamescope already installed\n'
+        elif sudo apt-get install -y gamescope; then
+            printf '  gamescope installed (Wayland native-resolution workaround available)\n'
+        else
+            warn "gamescope is not available from your distribution's repositories - the Wayland native-resolution workaround stays inactive until you provide gamescope yourself (build recipe: TROUBLESHOOTING.md, 'Fix A'); the launchers fall back to plain Wine or the scale toggle"
         fi
     fi
     resolve_wine
@@ -436,7 +443,7 @@ start_gamescope() {
         warn "no valid anno1404-gamescope.conf in \$GAME_HOME (e.g. 'echo 3440x1440 > \$GAME_HOME/anno1404-gamescope.conf'); starting normally"
         return 1
     fi
-    command -v gamescope >/dev/null 2>&1 || { warn "gamescope is not installed (sudo apt install gamescope); starting normally"; return 1; }
+    command -v gamescope >/dev/null 2>&1 || { warn "gamescope is not installed (see TROUBLESHOOTING.md 'Fix A' for the build recipe); starting normally"; return 1; }
     local w="\${GS_SPEC%x*}" h="\${GS_SPEC#*x}"
     exec gamescope -W "\$w" -H "\$h" -w "\$w" -h "\$h" -f -- "\$WINE_BIN" Anno4.exe \$ARGS
 }
