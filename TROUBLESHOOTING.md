@@ -79,6 +79,46 @@ What to look for:
 - a trailing `0x80000101` (EXCEPTION_WINE_ASSERTION): Wine itself
   gave up after the cascade
 
+## KDE menu entries: shadow copies and stale panel caches
+
+**Symptoms.** The menu entry says "Could not find the program ..." or
+launches an old path; or the right-click actions ("Start with
+gamescope", "Start with display unscaled" / their German labels) do
+not appear even though `~/.local/share/applications/anno1404*.desktop`
+contains them.
+
+**Cause 1 - shadow copies.** KDE's "Edit Application" dialog does not
+edit the original file: it saves a *shadow copy* (often
+`kde-*.desktop`) into the same directory, and from then on that shadow
+- with whatever was in it at that moment - overrides the installer's
+file. The menu keeps launching the stale path (typically the old
+install location after a re-install to a new `--home`; with the
+legacy layout, an old repo checkout).
+
+**Fix:** `./install.sh` detects entries referencing `start-anno1404`
+and offers to delete them; `./uninstall.sh` removes them along with
+its own. Manually: in `~/.local/share/applications/` keep only
+`anno1404.desktop` and `anno1404-venice.desktop` - every other file
+referencing `start-anno1404` is a shadow.
+
+**Cause 2 - stale caches.** KDE caches parsed menu data in the shared
+sycoca database; the running panel (`plasmashell`) also holds its own
+in-memory state. Rebuilding the database
+(`kbuildsycoca5 --noincremental`; `kbuildsycoca6` on Plasma 6)
+updates the shared copy, but after a re-install the panel may still
+serve old action lists. Observed on the tested machine (Plasma
+5.27): the new right-click actions were still missing after
+`kbuildsycoca5 --noincremental` *and* after logging out and back in -
+which cache layer survived even the session restart is unclear. What
+did the trick: interacting with the entry itself - opening its
+right-click menu and clicking one of its items (e.g. "Uninstall or
+manage options", which otherwise did nothing visible) apparently
+made the panel re-read the file; the actions appeared on the next
+right-click. Also worth trying: restarting the panel
+(`plasmashell --replace`, or on Plasma with systemd startup
+`systemctl --user restart plasma-plasmashell.service`) or a reboot -
+both untested here.
+
 ## Wayland scaling: oversized resolution list, tiny HUD, blurry text
 
 **Symptom** - multi-monitor Wayland sessions where any screen uses a

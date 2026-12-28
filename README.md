@@ -207,8 +207,11 @@ capture, DXVK - live in [TROUBLESHOOTING.md](TROUBLESHOOTING.md).
   detects such entries and offers to delete them; `./uninstall.sh`
   removes them along with its own. Manually: keep only
   `anno1404.desktop` and `anno1404-venice.desktop` there - anything
-  else referencing `start-anno1404` is a shadow - then force a refresh
-  by editing any entry field or logging out and back in.
+  else referencing `start-anno1404` is a shadow. If right-click
+  actions or their labels then still do not show: KDE's caching
+  defeated even a logout on the tested machine - interact with the
+  entry (that worked), see
+  [TROUBLESHOOTING.md](TROUBLESHOOTING.md) ("KDE menu entries").
 - **Crash at startup referencing d3dx9_*.dll**: run
   `WINEPREFIX=~/Games/Anno1404/prefix winetricks d3dx9` (needs network).
 - **Multiplayer**: Ubisoft's online service is dead (shut down 2021). LAN and
