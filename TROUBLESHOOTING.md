@@ -201,16 +201,33 @@ Remove it again with `sudo rm /usr/local/bin/gamescope*`.
 **Fix B - temporarily unscale the offending screen:** for the play
 session the launcher sets every screen scaled above 100% to scale 1
 and restores the exact prior state afterwards - even on a crash
-(exit trap). The exact scale values are captured *before* anything
-is changed and written to
+(exit trap). The exact scale values and screen positions are
+captured *before* anything is changed and written to
 `~/Games/Anno1404/.display-state-backup`, so not even a `kill -9`
 can lose them: the next launch notices the leftover file and
 restores it first. If a change fails halfway, the launcher undoes
 the already-changed screens and starts plain Wine rather than
-guessing. Trade-offs: the desktop re-layouts on start/exit, and the
-unscaled screen is hard to read while playing (a portrait laptop
-panel at scale 1 is effectively unusable - usually fine while gaming
-on the external monitor).
+guessing.
+
+**Why screens can overlap during the session (and what the launcher
+does about it):** when a screen's scale factor drops (1.75 -> 1),
+its logical size *grows* - KDE keeps every screen's stored position
+and does not re-arrange, so the grown panel can intersect the
+screen next to it. A fullscreen window then shows up on both screens
+(fragments of the game appear on the panel). The launcher therefore
+also checks the scale-1 arrangement: if any screens would overlap,
+it moves the colliding screens out of the way for the session -
+placed to the right of the game screen, one after another - while
+the game screen itself stays anchored at its position, and restores
+the exact original positions afterwards, same as the scales.
+Positions are only ever changed when they were captured first; if
+the arrangement cannot be determined, the launcher unscales only
+and leaves positions alone.
+
+Trade-offs: the desktop re-layouts on start/exit, and the unscaled
+screen is hard to read while playing (a portrait laptop panel at
+scale 1 is effectively unusable - usually fine while gaming on the
+external monitor).
 
 **Launcher behavior:** everything is decided at launch time from
 the live display state (`kscreen-doctor`) - there are no conf files
@@ -223,7 +240,8 @@ which force one path via `--gamescope` / `--toggle`;
 `--screen NAME` overrides the target screen. If the display state
 cannot be read (not a KDE session, or kscreen-doctor's output not
 understood), the launcher warns where it can and starts plain Wine -
-it never changes a scale it did not capture first. On X11 sessions
+it never changes a scale or screen position it did not capture first.
+On X11 sessions
 the workarounds are skipped entirely (not needed there). Whenever a
 launcher degrades like that (missing tool, unreadable display state,
 forced mode not applicable) it warns on stderr - and, when stderr is

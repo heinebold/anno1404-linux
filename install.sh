@@ -440,13 +440,30 @@ BACKUP_FILE="\$GAME_HOME/.display-state-backup"
 
 replay_backup() {
     [[ -f \$BACKUP_FILE ]] || return 0
-    local n s
-    while read -r n s; do
+    local n s p
+    while read -r n s p; do
         [[ -n \$n ]] || continue
-        kscreen-doctor "output.\$n.scale.\$s" >/dev/null 2>&1 \\
-            || warn "could not restore scale '\$s' of output '\$n' (set it manually in KDE display settings)"
+        if [[ -n \$p ]]; then
+            kscreen-doctor "output.\$n.scale.\$s" "output.\$n.position.\$p" >/dev/null 2>&1 \\
+                || warn "could not fully restore output '\$n' (scale \$s, position \$p) - set it manually in KDE display settings"
+        else
+            kscreen-doctor "output.\$n.scale.\$s" >/dev/null 2>&1 \\
+                || warn "could not restore scale '\$s' of output '\$n' (set it manually in KDE display settings)"
+        fi
     done < "\$BACKUP_FILE"
     rm -f "\$BACKUP_FILE"
+    return 0
+}
+
+undo_touched() {
+    local k
+    for k in "\${touched[@]}"; do
+        if [[ \${posx[\$k]} != - ]]; then
+            kscreen-doctor "output.\${names[\$k]}.scale.\${scales[\$k]}" "output.\${names[\$k]}.position.\${posx[\$k]},\${posy[\$k]}" >/dev/null 2>&1 || true
+        else
+            kscreen-doctor "output.\${names[\$k]}.scale.\${scales[\$k]}" >/dev/null 2>&1 || true
+        fi
+    done
     return 0
 }
 
@@ -466,9 +483,9 @@ import sys, re
 ansi = re.compile(r"\\x1b\\[[0-9;]*m")
 mode = re.compile(r"[0-9]+:[0-9]+x[0-9]+@[0-9.]+[!*]*")
 out = []
-st = [None, False, False, None, 99, []]
+st = [None, False, False, None, 99, [], None, None, None]
 def emit():
-    name, en, co, scale, prio, modes = st
+    name, en, co, scale, prio, modes, px, py, rot = st
     if name and en and co and scale is not None and modes:
         cur = None
         for m in modes:
@@ -482,9 +499,17 @@ def emit():
                 sys.exit(1)
             mm = re.match(r"[0-9]+:([0-9]+)x([0-9]+)@", cur)
             if mm:
+                w = int(mm.group(1))
+                h = int(mm.group(2))
+                lw, lh = w, h
+                if rot in (2, 8):
+                    lw, lh = h, w
+                pxs = px if px is not None else "-"
+                pys = py if py is not None else "-"
+                rs = str(rot) if rot is not None else "-"
                 flag = "0" if sc == 1.0 else "1"
-                out.append("\\t".join([name, scale, mm.group(1), mm.group(2), str(prio), flag]))
-    st[:] = [None, False, False, None, 99, []]
+                out.append("\\t".join([name, scale, str(w), str(h), str(prio), flag, pxs, pys, rs, str(lw), str(lh)]))
+    st[:] = [None, False, False, None, 99, [], None, None, None]
 def modes_of(t):
     return [tok for tok in t.split() if mode.fullmatch(tok)]
 for line in sys.stdin:
@@ -512,6 +537,13 @@ for line in sys.stdin:
         m = re.search(r"Scale: ([0-9.]+)", line)
         if m:
             st[3] = m.group(1)
+        m = re.search(r"Geometry: (-?[0-9]+),(-?[0-9]+)", line)
+        if m:
+            st[6] = m.group(1)
+            st[7] = m.group(2)
+        m = re.search(r"Rotation: ([0-9]+)", line)
+        if m:
+            st[8] = int(m.group(1))
         if "Modes:" in line:
             st[5] = modes_of(t)
         continue
@@ -527,6 +559,13 @@ for line in sys.stdin:
         st[4] = int(t.split()[1])
     elif t.startswith("Scale: "):
         st[3] = t.split()[1]
+    elif t.startswith("Geometry: "):
+        m = re.search(r"Geometry: (-?[0-9]+),(-?[0-9]+)", t)
+        if m:
+            st[6] = m.group(1)
+            st[7] = m.group(2)
+    elif t.startswith("Rotation: "):
+        st[8] = int(t.split()[1])
     elif t.startswith("Modes:"):
         st[5] = modes_of(t)
 emit()
@@ -535,11 +574,11 @@ if out:
 ' || true)"
 fi
 
-names=() scales=() mws=() mhs=() prios=() sflag=()
+names=() scales=() mws=() mhs=() prios=() sflag=() posx=() posy=() rots=() lws=() lhs=()
 if [[ -n \$KS_DATA ]]; then
-    while IFS=\$'\\t' read -r n s w h p f; do
+    while IFS=\$'\\t' read -r n s w h p f x y r lw lh; do
         [[ -n \$n ]] || continue
-        names+=("\$n") scales+=("\$s") mws+=("\$w") mhs+=("\$h") prios+=("\$p") sflag+=("\$f")
+        names+=("\$n") scales+=("\$s") mws+=("\$w") mhs+=("\$h") prios+=("\$p") sflag+=("\$f") posx+=("\$x") posy+=("\$y") rots+=("\$r") lws+=("\$lw") lhs+=("\$lh")
     done <<< "\$KS_DATA"
 fi
 scaled_idx=()
@@ -549,7 +588,7 @@ for i in "\${!names[@]}"; do
     fi
 done
 
-target_w="" target_h=""
+target_w="" target_h="" target_i=-1
 pick_target() {
     local i best=-1 area=0
     if [[ -n \$SCREEN ]]; then
@@ -560,7 +599,7 @@ pick_target() {
             fi
         done
         if (( best < 0 )); then
-            warn "screen '\$SCREEN' not found - names come from 'kscreen-doctor -o' (e.g. eDP-1, DP-3); starting normally"
+            warn "screen '\$SCREEN' not found - names come from 'kscreen-doctor -o' (e.g. eDP-1, DP-3)"
             return 1
         fi
     else
@@ -585,6 +624,7 @@ pick_target() {
     fi
     target_w="\${mws[\$best]}"
     target_h="\${mhs[\$best]}"
+    target_i="\$best"
     return 0
 }
 
@@ -610,19 +650,91 @@ start_toggle() {
         warn "no scaled screens detected - nothing to toggle; starting normally"
         return 1
     fi
-    local i j changed=()
-    : > "\$BACKUP_FILE"
+    local i j b dup have_geom=1 collide=0 maxright=0
+    local planx=() plany=() moved=() backup_idx=() touched=()
+    for i in "\${!names[@]}"; do
+        if [[ \${posx[\$i]} == - || \${posy[\$i]} == - || \${rots[\$i]} == - ]]; then
+            have_geom=0
+        fi
+    done
+    if (( have_geom )); then
+        for i in "\${!names[@]}"; do
+            planx+=("\${posx[\$i]}")
+            plany+=("\${posy[\$i]}")
+        done
+        if ! pick_target; then
+            warn "anchoring on '\${names[0]}' instead"
+            target_i=0
+        fi
+        maxright=\$(( planx[target_i] + lws[target_i] ))
+        for i in "\${!names[@]}"; do
+            if [[ \$i == "\$target_i" ]]; then
+                continue
+            fi
+            collide=0
+            for j in "\${!names[@]}"; do
+                if (( j == target_i || j < i )); then
+                    if (( planx[i] < planx[j] + lws[j] && planx[j] < planx[i] + lws[i] \\
+                          && plany[i] < plany[j] + lhs[j] && plany[j] < plany[i] + lhs[i] )); then
+                        collide=1
+                        break
+                    fi
+                fi
+            done
+            if (( collide )); then
+                planx[i]=\$maxright
+                plany[i]=\${plany[target_i]}
+                moved+=("\$i")
+            fi
+            if (( planx[i] + lws[i] > maxright )); then
+                maxright=\$(( planx[i] + lws[i] ))
+            fi
+        done
+    fi
     for i in "\${scaled_idx[@]}"; do
-        printf '%s %s\n' "\${names[\$i]}" "\${scales[\$i]}" >> "\$BACKUP_FILE"
+        backup_idx+=("\$i")
+    done
+    for i in "\${moved[@]}"; do
+        dup=0
+        for b in "\${backup_idx[@]}"; do
+            if [[ \$b == "\$i" ]]; then
+                dup=1
+            fi
+        done
+        if (( ! dup )); then
+            backup_idx+=("\$i")
+        fi
+    done
+    : > "\$BACKUP_FILE"
+    for i in "\${backup_idx[@]}"; do
+        if [[ \${posx[\$i]} == - ]]; then
+            printf '%s %s\n' "\${names[\$i]}" "\${scales[\$i]}" >> "\$BACKUP_FILE"
+        else
+            printf '%s %s %s,%s\n' "\${names[\$i]}" "\${scales[\$i]}" "\${posx[\$i]}" "\${posy[\$i]}" >> "\$BACKUP_FILE"
+        fi
     done
     for i in "\${scaled_idx[@]}"; do
         if kscreen-doctor "output.\${names[\$i]}.scale.1"; then
-            changed+=("\$i")
+            touched+=("\$i")
         else
             warn "failed to unscale '\${names[\$i]}' - restoring the previous state"
-            for j in "\${changed[@]}"; do
-                kscreen-doctor "output.\${names[\$j]}.scale.\${scales[\$j]}" >/dev/null 2>&1 || true
+            undo_touched
+            rm -f "\$BACKUP_FILE"
+            return 1
+        fi
+    done
+    for i in "\${moved[@]}"; do
+        if kscreen-doctor "output.\${names[\$i]}.position.\${planx[\$i]},\${plany[\$i]}"; then
+            dup=0
+            for b in "\${touched[@]}"; do
+                if [[ \$b == "\$i" ]]; then
+                    dup=1
+                fi
             done
+            (( dup )) || touched+=("\$i")
+        else
+            warn "failed to reposition '\${names[\$i]}' - restoring the previous state"
+            undo_touched
             rm -f "\$BACKUP_FILE"
             return 1
         fi
