@@ -209,6 +209,20 @@ restores it first. If a change fails halfway, the launcher undoes
 the already-changed screens and starts plain Wine rather than
 guessing.
 
+Scale and position are always restored as *separate* kscreen-doctor
+calls (scale first, then the position): Plasma 5.27 has been
+observed to silently rearrange screens when both are changed within
+a single call - the panel ended up at (0,119) and the monitor at
+(0,0) instead of their stored positions. After restoring, the
+launcher therefore also re-reads the display state and checks that
+it actually matches the backup; a mismatching value is retried once
+and, if it still does not stick, reported as a warning with the
+expected and the found values (as a passive desktop notification
+on menu launches), so a silently mangled
+restore can no longer go unnoticed. The same check runs right after
+the game-start changes - if those do not stick either, the launcher
+rolls everything back and starts plain Wine.
+
 **Why screens can overlap during the session (and what the launcher
 does about it):** when a screen's scale factor drops (1.75 -> 1),
 its logical size *grows* - KDE keeps every screen's stored position
@@ -249,8 +263,9 @@ not a terminal (a menu launch), additionally as a passive desktop
 notification (`notify-send`, hence `libnotify-bin`; `kdialog
 --passivepopup` as fallback) - the game still starts. The
 launcher reads `kscreen-doctor`'s text output in both layouts KDE
-has shipped (Plasma 5's one-line-per-output and Plasma 6's
-multi-line format, colors stripped), so it survives KDE upgrades.
+has shipped (one line per output, as on some Plasma 5 builds, and
+the multi-line format with per-output uuids, as on Plasma 5.27
+and 6.x - colors stripped), so it survives KDE upgrades.
 Conf files from earlier versions of this repo
 (`anno1404-gamescope.conf`, `anno1404-display-toggle.conf`) are no
 longer read - delete them if you still have them.

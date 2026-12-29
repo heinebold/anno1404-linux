@@ -438,30 +438,160 @@ fi
 
 BACKUP_FILE="\$GAME_HOME/.display-state-backup"
 
+restore_output() { # restore_output <name> <scale> <position-or-empty>
+    local n="\$1" s="\$2" p="\$3"
+    if [[ -z \$p ]]; then
+        kscreen-doctor "output.\$n.scale.\$s" >/dev/null 2>&1 \\
+            || warn "could not restore scale '\$s' of output '\$n' (set it manually in KDE display settings)"
+        return 0
+    fi
+    kscreen-doctor "output.\$n.scale.\$s" >/dev/null 2>&1 \\
+        || warn "could not restore scale '\$s' of output '\$n' - trying the position anyway"
+    sleep 1
+    kscreen-doctor "output.\$n.position.\$p" >/dev/null 2>&1 \\
+        || warn "could not restore position '\$p' of output '\$n' (set it manually in KDE display settings)"
+    return 0
+}
+
+Q_NAMES=() Q_SCALES=() Q_POSES=()
+refresh_state() {
+    Q_NAMES=() Q_SCALES=() Q_POSES=()
+    local n s p
+    while IFS=\$'\\t' read -r n s p; do
+        [[ -n \$n ]] || continue
+        Q_NAMES+=("\$n") Q_SCALES+=("\$s") Q_POSES+=("\$p")
+    done <<< "\$(timeout 10 kscreen-doctor -o 2>/dev/null | python3 -c '
+import sys, re
+ansi = re.compile(r"\\x1b\\[[0-9;]*m")
+out = []
+name = None
+scale = None
+px = None
+py = None
+def emit():
+    if name and scale is not None and px is not None:
+        out.append("\\t".join([name, scale, px + "," + py]))
+for line in sys.stdin:
+    t = ansi.sub("", line).strip()
+    m = re.search(r"Output: [0-9]+ (\\S+)", t)
+    if m:
+        emit()
+        name = m.group(1)
+        scale = None
+        px = None
+        py = None
+    m = re.search(r"Scale: ([0-9.]+)", t)
+    if m:
+        scale = m.group(1)
+    m = re.search(r"Geometry: (-?[0-9]+),(-?[0-9]+)", t)
+    if m:
+        px = m.group(1)
+        py = m.group(2)
+emit()
+print("\\n".join(out))
+' || true)"
+    return 0
+}
+
+check_scale() { # check_scale <name> <scale>; 0 = matches or output absent
+    local n="\$1" s="\$2" i
+    for i in "\${!Q_NAMES[@]}"; do
+        if [[ \${Q_NAMES[\$i]} == "\$n" ]]; then
+            [[ \${Q_SCALES[\$i]} == "\$s" ]] && return 0
+            return 1
+        fi
+    done
+    return 0
+}
+
+check_pos() { # check_pos <name> <x,y>; 0 = matches or output absent
+    local n="\$1" p="\$2" i
+    for i in "\${!Q_NAMES[@]}"; do
+        if [[ \${Q_NAMES[\$i]} == "\$n" ]]; then
+            [[ \${Q_POSES[\$i]} == "\$p" ]] && return 0
+            return 1
+        fi
+    done
+    return 0
+}
+
+state_of() { # state_of <name> -> human-readable current scale and position
+    local n="\$1" i
+    for i in "\${!Q_NAMES[@]}"; do
+        if [[ \${Q_NAMES[\$i]} == "\$n" ]]; then
+            printf 'scale %s at %s' "\${Q_SCALES[\$i]}" "\${Q_POSES[\$i]}"
+            return 0
+        fi
+    done
+    printf 'not connected'
+}
+
 replay_backup() {
     [[ -f \$BACKUP_FILE ]] || return 0
-    local n s p
+    local n s p bad anybad=0
     while read -r n s p; do
         [[ -n \$n ]] || continue
-        if [[ -n \$p ]]; then
-            kscreen-doctor "output.\$n.scale.\$s" "output.\$n.position.\$p" >/dev/null 2>&1 \\
-                || warn "could not fully restore output '\$n' (scale \$s, position \$p) - set it manually in KDE display settings"
-        else
-            kscreen-doctor "output.\$n.scale.\$s" >/dev/null 2>&1 \\
-                || warn "could not restore scale '\$s' of output '\$n' (set it manually in KDE display settings)"
+        restore_output "\$n" "\$s" "\$p"
+    done < "\$BACKUP_FILE"
+    sleep 1
+    refresh_state
+    while read -r n s p; do
+        [[ -n \$n ]] || continue
+        bad=0
+        if ! check_scale "\$n" "\$s"; then
+            kscreen-doctor "output.\$n.scale.\$s" >/dev/null 2>&1 || true
+            bad=1
+        fi
+        if [[ -n \$p ]] && ! check_pos "\$n" "\$p"; then
+            kscreen-doctor "output.\$n.position.\$p" >/dev/null 2>&1 || true
+            bad=1
+        fi
+        if (( bad )); then
+            anybad=1
         fi
     done < "\$BACKUP_FILE"
+    if (( anybad )); then
+        sleep 1
+        refresh_state
+        while read -r n s p; do
+            [[ -n \$n ]] || continue
+            bad=0
+            check_scale "\$n" "\$s" || bad=1
+            if [[ -n \$p ]]; then
+                check_pos "\$n" "\$p" || bad=1
+            fi
+            if (( bad )); then
+                warn "restore did not stick for '\$n' (wanted scale \$s\${p:+ at \$p}, found \$(state_of "\$n")) - set it manually in KDE display settings"
+            fi
+        done < "\$BACKUP_FILE"
+    fi
     rm -f "\$BACKUP_FILE"
     return 0
 }
 
 undo_touched() {
     local k
-    for k in "\${touched[@]}"; do
-        if [[ \${posx[\$k]} != - ]]; then
-            kscreen-doctor "output.\${names[\$k]}.scale.\${scales[\$k]}" "output.\${names[\$k]}.position.\${posx[\$k]},\${posy[\$k]}" >/dev/null 2>&1 || true
-        else
-            kscreen-doctor "output.\${names[\$k]}.scale.\${scales[\$k]}" >/dev/null 2>&1 || true
+    for k in "\${stouched[@]}"; do
+        kscreen-doctor "output.\${names[\$k]}.scale.\${scales[\$k]}" >/dev/null 2>&1 \\
+            || warn "could not restore scale '\${scales[\$k]}' of output '\${names[\$k]}' (set it manually in KDE display settings)"
+    done
+    if (( \${#ptouched[@]} > 0 )); then
+        sleep 1
+        for k in "\${ptouched[@]}"; do
+            kscreen-doctor "output.\${names[\$k]}.position.\${posx[\$k]},\${posy[\$k]}" >/dev/null 2>&1 \\
+                || warn "could not restore position of output '\${names[\$k]}' (set it manually in KDE display settings)"
+        done
+    fi
+    sleep 1
+    refresh_state
+    for k in "\${stouched[@]}"; do
+        if ! check_scale "\${names[\$k]}" "\${scales[\$k]}"; then
+            warn "rollback of '\${names[\$k]}' did not stick (wanted scale \${scales[\$k]}, found \$(state_of "\${names[\$k]}")) - set it manually in KDE display settings"
+        fi
+    done
+    for k in "\${ptouched[@]}"; do
+        if ! check_scale "\${names[\$k]}" "\${scales[\$k]}" || ! check_pos "\${names[\$k]}" "\${posx[\$k]},\${posy[\$k]}"; then
+            warn "rollback of '\${names[\$k]}' did not stick (wanted scale \${scales[\$k]} at \${posx[\$k]},\${posy[\$k]}, found \$(state_of "\${names[\$k]}")) - set it manually in KDE display settings"
         fi
     done
     return 0
@@ -650,8 +780,8 @@ start_toggle() {
         warn "no scaled screens detected - nothing to toggle; starting normally"
         return 1
     fi
-    local i j b dup have_geom=1 collide=0 maxright=0
-    local planx=() plany=() moved=() backup_idx=() touched=()
+    local i j b dup have_geom=1 collide=0 maxright=0 bad=0 retry=0 fail=0
+    local planx=() plany=() moved=() backup_idx=() stouched=() ptouched=()
     for i in "\${!names[@]}"; do
         if [[ \${posx[\$i]} == - || \${posy[\$i]} == - || \${rots[\$i]} == - ]]; then
             have_geom=0
@@ -707,15 +837,21 @@ start_toggle() {
     done
     : > "\$BACKUP_FILE"
     for i in "\${backup_idx[@]}"; do
-        if [[ \${posx[\$i]} == - ]]; then
-            printf '%s %s\n' "\${names[\$i]}" "\${scales[\$i]}" >> "\$BACKUP_FILE"
-        else
+        dup=0
+        for b in "\${moved[@]}"; do
+            if [[ \$b == "\$i" ]]; then
+                dup=1
+            fi
+        done
+        if (( dup )) && [[ \${posx[\$i]} != - ]]; then
             printf '%s %s %s,%s\n' "\${names[\$i]}" "\${scales[\$i]}" "\${posx[\$i]}" "\${posy[\$i]}" >> "\$BACKUP_FILE"
+        else
+            printf '%s %s\n' "\${names[\$i]}" "\${scales[\$i]}" >> "\$BACKUP_FILE"
         fi
     done
     for i in "\${scaled_idx[@]}"; do
         if kscreen-doctor "output.\${names[\$i]}.scale.1"; then
-            touched+=("\$i")
+            stouched+=("\$i")
         else
             warn "failed to unscale '\${names[\$i]}' - restoring the previous state"
             undo_touched
@@ -725,13 +861,7 @@ start_toggle() {
     done
     for i in "\${moved[@]}"; do
         if kscreen-doctor "output.\${names[\$i]}.position.\${planx[\$i]},\${plany[\$i]}"; then
-            dup=0
-            for b in "\${touched[@]}"; do
-                if [[ \$b == "\$i" ]]; then
-                    dup=1
-                fi
-            done
-            (( dup )) || touched+=("\$i")
+            ptouched+=("\$i")
         else
             warn "failed to reposition '\${names[\$i]}' - restoring the previous state"
             undo_touched
@@ -739,6 +869,48 @@ start_toggle() {
             return 1
         fi
     done
+    sleep 1
+    refresh_state
+    for i in "\${backup_idx[@]}"; do
+        bad=0
+        if [[ \${sflag[\$i]} == 1 ]]; then
+            if ! check_scale "\${names[\$i]}" 1; then
+                kscreen-doctor "output.\${names[\$i]}.scale.1" >/dev/null 2>&1 || true
+                bad=1
+            fi
+        fi
+        if (( have_geom )); then
+            if ! check_pos "\${names[\$i]}" "\${planx[\$i]},\${plany[\$i]}"; then
+                kscreen-doctor "output.\${names[\$i]}.position.\${planx[\$i]},\${plany[\$i]}" >/dev/null 2>&1 || true
+                bad=1
+            fi
+        fi
+        if (( bad )); then
+            retry=1
+        fi
+    done
+    if (( retry )); then
+        sleep 1
+        refresh_state
+        for i in "\${backup_idx[@]}"; do
+            bad=0
+            if [[ \${sflag[\$i]} == 1 ]]; then
+                check_scale "\${names[\$i]}" 1 || bad=1
+            fi
+            if (( have_geom )); then
+                check_pos "\${names[\$i]}" "\${planx[\$i]},\${plany[\$i]}" || bad=1
+            fi
+            if (( bad )); then
+                warn "display change did not stick for '\${names[\$i]}' (found \$(state_of "\${names[\$i]}")) - starting normally"
+                fail=1
+            fi
+        done
+        if (( fail )); then
+            undo_touched
+            rm -f "\$BACKUP_FILE"
+            return 1
+        fi
+    fi
     trap 'replay_backup' EXIT
     trap 'exit 130' INT TERM
     sleep 1
