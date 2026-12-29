@@ -205,23 +205,39 @@ and restores the exact prior state afterwards - even on a crash
 captured *before* anything is changed and written to
 `~/Games/Anno1404/.display-state-backup`, so not even a `kill -9`
 can lose them: the next launch notices the leftover file and
-restores it first. If a change fails halfway, the launcher undoes
-the already-changed screens and starts plain Wine rather than
+restores it first. If a change fails halfway, the launcher
+restores the whole saved layout and starts plain Wine rather than
 guessing.
 
-Scale and position are always restored as *separate* kscreen-doctor
-calls (scale first, then the position): Plasma 5.27 has been
-observed to silently rearrange screens when both are changed within
-a single call - the panel ended up at (0,119) and the monitor at
-(0,0) instead of their stored positions. After restoring, the
-launcher therefore also re-reads the display state and checks that
-it actually matches the backup; a mismatching value is retried once
-and, if it still does not stick, reported as a warning with the
-expected and the found values (as a passive desktop notification
-on menu launches), so a silently mangled
-restore can no longer go unnoticed. The same check runs right after
-the game-start changes - if those do not stick either, the launcher
-rolls everything back and starts plain Wine.
+Why all the checking: the launcher used to unscale a screen before
+moving it out of the way - for about a second the grown screen then
+overlapped its neighbour, and KWin (observed on Plasma 6.6) reacts
+to such an invalid layout by re-placing *every* screen canonically:
+primary output at (0,0), the rest stacked to its right. Screens the
+launcher never touched got dragged along (a monitor at (915,0) ended
+up at (0,0)), which the old restore - which only put back what it
+had changed itself - could not repair. The same canonical re-layout
+is what silently mangled the first attempt that changed scale and
+position within a single kscreen-doctor call.
+
+Hence the launcher now: moves colliding screens *before* growing
+them, so no intermediate layout ever overlaps; saves the scale and
+position of *all* screens before the game and, on exit, restores
+everything that deviates - including screens moved by anything
+else; re-reads the display state after every change and retries
+each mismatching value once (a value that still does not stick is
+reported as a warning with the expected and found values, as a
+passive desktop notification on menu launches); and, because
+kscreen-doctor has been observed to crash outright (core dumps in
+the journal), an unreadable display state counts as a failure to
+verify rather than as "everything matches". For a few seconds after
+the game a detached watcher additionally re-asserts the restored
+layout, at most three correction rounds, logging every intervention
+to `.display-state-watch.log` next to the backup file (the log
+accumulates across sessions; each session starts with a
+`session start` line) - if KWin or
+anything else moves the screens right after the restore, that log
+shows when, what and how often.
 
 **Why screens can overlap during the session (and what the launcher
 does about it):** when a screen's scale factor drops (1.75 -> 1),
