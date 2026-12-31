@@ -216,28 +216,41 @@ to such an invalid layout by re-placing *every* screen canonically:
 primary output at (0,0), the rest stacked to its right. Screens the
 launcher never touched got dragged along (a monitor at (915,0) ended
 up at (0,0)), which the old restore - which only put back what it
-had changed itself - could not repair. The same canonical re-layout
-is what silently mangled the first attempt that changed scale and
-position within a single kscreen-doctor call.
+had changed itself - could not repair. But even after reordering the
+operations (move first, then grow), KWin still re-arranged the
+screens: on this machine a scale change *alone* deterministically
+triggers the same canonical re-layout about a second later - even
+when no intermediate layout ever overlaps. Demanding the planned
+positions at game start can therefore never succeed; the arrangement
+during the session is effectively KWin's choice.
 
-Hence the launcher now: moves colliding screens *before* growing
-them, so no intermediate layout ever overlaps; saves the scale and
-position of *all* screens before the game and, on exit, restores
-everything that deviates - including screens moved by anything
-else; re-reads the display state after every change and retries
-each mismatching value once (a value that still does not stick is
-reported as a warning with the expected and found values, as a
-passive desktop notification on menu launches); and, because
+Hence the launcher now splits its demands: during the game it only
+enforces the two invariants the game needs - every previously scaled
+screen runs at scale 1, and no two screens overlap - and accepts
+whatever overlap-free arrangement KWin settles on. It polls for a few
+seconds after the change (re-sending values that did not land) and
+only falls back to plain Wine if even the invariants never hold, in
+which case the whole saved layout is healed first. The *exact* saved
+desktop is restored afterwards, on exit or crash: scales first, then
+positions - position-only changes never provoke KWin's re-layout,
+which is why the restore sticks. The scale and position of *all*
+screens is captured before the game and restored at exit, so screens
+moved by anything else (KWin included) are healed too. Because
 kscreen-doctor has been observed to crash outright (core dumps in
 the journal), an unreadable display state counts as a failure to
-verify rather than as "everything matches". For a few seconds after
+verify rather than as "everything matches", and each start-time op is
+retried once before it counts as failed (the restore path re-sends
+failed values in its verification pass instead). For a few seconds after
 the game a detached watcher additionally re-asserts the restored
 layout, at most three correction rounds, logging every intervention
 to `.display-state-watch.log` next to the backup file (the log
 accumulates across sessions; each session starts with a
 `session start` line) - if KWin or
 anything else moves the screens right after the restore, that log
-shows when, what and how often.
+shows when, what and how often. Launcher warnings (including the
+"found" values of anything that did not stick) are likewise appended
+to `.display-state-restore.log` next to the backup file, so they
+survive menu launches where stderr is discarded.
 
 **Why screens can overlap during the session (and what the launcher
 does about it):** when a screen's scale factor drops (1.75 -> 1),
@@ -249,7 +262,10 @@ also checks the scale-1 arrangement: if any screens would overlap,
 it moves the colliding screens out of the way for the session -
 placed to the right of the game screen, one after another - while
 the game screen itself stays anchored at its position, and restores
-the exact original positions afterwards, same as the scales.
+the exact original positions afterwards, same as the scales. If KWin
+nevertheless re-arranges the session layout (see above), that is
+fine as long as nothing overlaps - the planned positions are a
+starting point, not a requirement.
 Positions are only ever changed when they were captured first; if
 the arrangement cannot be determined, the launcher unscales only
 and leaves positions alone.

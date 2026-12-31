@@ -406,6 +406,9 @@ cd "\$GAME_DIR"
 
 warn() {
     printf 'ANNO 1404 launcher: %s\n' "\$*" >&2
+    if [[ -n \${GAME_HOME:-} ]]; then
+        printf '%s %s\n' "\$(date '+%F %T')" "\$*" >> "\$GAME_HOME/.display-state-restore.log" 2>/dev/null || true
+    fi
     if [[ ! -t 2 ]] && command -v notify-send >/dev/null 2>&1; then
         notify-send -a "ANNO 1404" "ANNO 1404 launcher" "\$*" || true
     elif [[ ! -t 2 ]] && command -v kdialog >/dev/null 2>&1; then
@@ -438,13 +441,13 @@ fi
 
 BACKUP_FILE="\$GAME_HOME/.display-state-backup"
 
-Q_NAMES=() Q_SCALES=() Q_POSES=()
+Q_NAMES=() Q_SCALES=() Q_POSES=() Q_GEOMS=()
 refresh_state() {
-    Q_NAMES=() Q_SCALES=() Q_POSES=()
-    local n s p
-    while IFS=\$'\\t' read -r n s p; do
+    Q_NAMES=() Q_SCALES=() Q_POSES=() Q_GEOMS=()
+    local n s p g
+    while IFS=\$'\\t' read -r n s p g; do
         [[ -n \$n ]] || continue
-        Q_NAMES+=("\$n") Q_SCALES+=("\$s") Q_POSES+=("\$p")
+        Q_NAMES+=("\$n") Q_SCALES+=("\$s") Q_POSES+=("\$p") Q_GEOMS+=("\$g")
     done <<< "\$(timeout 10 kscreen-doctor -o 2>/dev/null | python3 -c '
 import sys, re
 ansi = re.compile(r"\\x1b\\[[0-9;]*m")
@@ -453,9 +456,10 @@ name = None
 scale = None
 px = None
 py = None
+lw = None
 def emit():
     if name and scale is not None and px is not None:
-        out.append("\\t".join([name, scale, px + "," + py]))
+        out.append("\\t".join([name, scale, px + "," + py, lw or "0x0"]))
 for line in sys.stdin:
     t = ansi.sub("", line).strip()
     m = re.search(r"Output: [0-9]+ (\\S+)", t)
@@ -465,13 +469,15 @@ for line in sys.stdin:
         scale = None
         px = None
         py = None
+        lw = None
     m = re.search(r"Scale: ([0-9.]+)", t)
     if m:
         scale = m.group(1)
-    m = re.search(r"Geometry: (-?[0-9]+),(-?[0-9]+)", t)
+    m = re.search(r"Geometry: (-?[0-9]+),(-?[0-9]+)(?: ([0-9]+x[0-9]+))?", t)
     if m:
         px = m.group(1)
         py = m.group(2)
+        lw = m.group(3)
 emit()
 print("\\n".join(out))
 ' || true)"
@@ -518,14 +524,30 @@ seen_output() { # seen_output <name>; 0 = the output is listed in the last query
     done
     return 1
 }
+any_overlap() { # any_overlap; 0 = two outputs in the current state overlap
+    local i j
+    for i in "\${!Q_NAMES[@]}"; do
+        for j in "\${!Q_NAMES[@]}"; do
+            (( j > i )) || continue
+            if (( \${Q_POSES[i]%%,*} < \${Q_POSES[j]%%,*} + \${Q_GEOMS[j]%%x*} \\
+                  && \${Q_POSES[j]%%,*} < \${Q_POSES[i]%%,*} + \${Q_GEOMS[i]%%x*} \\
+                  && \${Q_POSES[i]#*,} < \${Q_POSES[j]#*,} + \${Q_GEOMS[j]#*x} \\
+                  && \${Q_POSES[j]#*,} < \${Q_POSES[i]#*,} + \${Q_GEOMS[i]#*x} )); then
+                return 0
+            fi
+        done
+    done
+    return 1
+}
 
-refresh_checked() { # refresh_state + warn when the re-read comes back empty
+refresh_checked() { # refresh_checked [quiet] - refresh_state; 1 if it comes back empty
+    local quiet="\${1:-}"
     refresh_state
     if (( \${#Q_NAMES[@]} == 0 )) && command -v kscreen-doctor >/dev/null 2>&1; then
         sleep 1
         refresh_state
         if (( \${#Q_NAMES[@]} == 0 )); then
-            warn "could not re-read the display state (kscreen-doctor failed); changes were applied but not verified"
+            [[ "\$quiet" == "quiet" ]] || warn "could not re-read the display state (kscreen-doctor failed); changes were applied but not verified"
             return 1
         fi
     fi
@@ -841,7 +863,7 @@ start_toggle() {
         warn "no scaled screens detected - nothing to toggle; starting normally"
         return 1
     fi
-    local i j have_geom=1 collide=0 maxright=0 bad=0 retry=0 fail=0
+    local i j have_geom=1 collide=0 maxright=0 bad=0 attempt=0 polls=0 unreadable=0
     local planx=() plany=() moved=()
     for i in "\${!names[@]}"; do
         if [[ \${posx[\$i]} == - || \${posy[\$i]} == - || \${rots[\$i]} == - ]]; then
@@ -893,62 +915,85 @@ start_toggle() {
     printf '%s session start\n' "\$(date '+%F %T')" >> "\$GAME_HOME/.display-state-watch.log" 2>/dev/null || true
     # move colliding screens out of the way BEFORE growing them - a scale
     # change on an overlapping layout makes KWin re-layout every screen
-    # canonically (primary output at 0,0, the rest stacked to its right)
+    # canonically (primary output at 0,0, the rest stacked to its right);
+    # kscreen-doctor has been observed to crash on this machine, so every
+    # op gets one retry before it counts as a failure
     for i in "\${moved[@]}"; do
-        if ! kscreen-doctor "output.\${names[\$i]}.position.\${planx[\$i]},\${plany[\$i]}"; then
-            warn "failed to reposition '\${names[\$i]}' - restoring the previous state"
-            replay_backup
-            return 1
-        fi
+        kscreen-doctor "output.\${names[\$i]}.position.\${planx[\$i]},\${plany[\$i]}" \\
+            || { sleep 1; kscreen-doctor "output.\${names[\$i]}.position.\${planx[\$i]},\${plany[\$i]}"; } \\
+            || { warn "failed to reposition '\${names[\$i]}' - restoring the previous state"; replay_backup; return 1; }
     done
     for i in "\${scaled_idx[@]}"; do
-        if ! kscreen-doctor "output.\${names[\$i]}.scale.1"; then
-            warn "failed to unscale '\${names[\$i]}' - restoring the previous state"
-            replay_backup
-            return 1
-        fi
+        kscreen-doctor "output.\${names[\$i]}.scale.1" \\
+            || { sleep 1; kscreen-doctor "output.\${names[\$i]}.scale.1"; } \\
+            || { warn "failed to unscale '\${names[\$i]}' - restoring the previous state"; replay_backup; return 1; }
     done
-    sleep 2
-    refresh_checked || true
-    for i in "\${!names[@]}"; do
+    # KWin re-arranges the outputs ~1 s after ANY scale change, no matter
+    # what we planned (observed on Plasma 6.6: primary output at 0,0, the
+    # rest stacked to its right). The game only needs scale 1 and no
+    # overlapping screens, so wait for the layout to settle and accept
+    # whatever arrangement results; the exit heal puts the exact saved
+    # desktop back.
+    polls=\${ANNO_START_POLLS:-4}
+    bad=1
+    unreadable=0
+    while (( attempt < polls )); do
+        attempt=\$(( attempt + 1 ))
+        sleep 2
+        if ! refresh_checked quiet; then
+            if (( ! unreadable )); then
+                warn "could not re-read the display state (kscreen-doctor failed); still trying"
+            fi
+            unreadable=1
+            bad=1
+            continue
+        fi
+        unreadable=0
         bad=0
-        if [[ \${sflag[\$i]} == 1 ]]; then
+        for i in "\${scaled_idx[@]}"; do
             if ! check_scale "\${names[\$i]}" 1; then
                 kscreen-doctor "output.\${names[\$i]}.scale.1" >/dev/null 2>&1 || true
                 bad=1
             fi
-        elif ! check_scale "\${names[\$i]}" "\${scales[\$i]}"; then
-            kscreen-doctor "output.\${names[\$i]}.scale.\${scales[\$i]}" >/dev/null 2>&1 || true
+        done
+        if any_overlap; then
+            for i in "\${moved[@]}"; do
+                kscreen-doctor "output.\${names[\$i]}.position.\${planx[\$i]},\${plany[\$i]}" >/dev/null 2>&1 || true
+            done
             bad=1
         fi
-        if (( have_geom )); then
-            if ! check_pos "\${names[\$i]}" "\${planx[\$i]},\${plany[\$i]}"; then
-                kscreen-doctor "output.\${names[\$i]}.position.\${planx[\$i]},\${plany[\$i]}" >/dev/null 2>&1 || true
+        (( bad )) || break
+    done
+    if (( bad )); then
+        # last chance: one more read - and it gives the warnings below
+        # up-to-date "found" values instead of pre-re-send ones
+        sleep 2
+        if refresh_checked quiet; then
+            unreadable=0
+            bad=0
+            for i in "\${scaled_idx[@]}"; do
+                check_scale "\${names[\$i]}" 1 || bad=1
+            done
+            if any_overlap; then
                 bad=1
             fi
+        else
+            unreadable=1
         fi
-        (( bad )) && retry=1
-    done
-    if (( retry )); then
-        sleep 1
-        refresh_checked || true
-        for i in "\${!names[@]}"; do
-            bad=0
-            if [[ \${sflag[\$i]} == 1 ]]; then
-                check_scale "\${names[\$i]}" 1 || bad=1
-            else
-                check_scale "\${names[\$i]}" "\${scales[\$i]}" || bad=1
-            fi
-            if (( have_geom )); then
-                check_pos "\${names[\$i]}" "\${planx[\$i]},\${plany[\$i]}" || bad=1
-            fi
-            if (( bad )); then
-                warn "display change did not stick for '\${names[\$i]}' (found \$(state_of "\${names[\$i]}")) - restoring the display state and starting normally"
-                fail=1
-            fi
-        done
     fi
-    if (( fail )); then
+    if (( bad )); then
+        if (( unreadable )); then
+            warn "could not verify the display state - restoring the display state and starting normally"
+        else
+            for i in "\${scaled_idx[@]}"; do
+                if ! check_scale "\${names[\$i]}" 1; then
+                    warn "display change did not stick for '\${names[\$i]}' (found \$(state_of "\${names[\$i]}")) - restoring the display state and starting normally"
+                fi
+            done
+            if any_overlap; then
+                warn "screens still overlap after \$polls attempts - restoring the display state and starting normally"
+            fi
+        fi
         replay_backup
         return 1
     fi
